@@ -186,7 +186,7 @@ assert_unchanged "$CODEX_CONFIG" "though the step left it unchanged"
 # A value of your own is replaced on yes; test-claude-settings.sh covers the rest of the consent
 # matrix, which both steps share
 repo_line='["model-with-reasoning","current-dir","git-branch","context-used"]'
-printf 'model = "gpt-6.1-sol"\n' > "$CODEX_CONFIG"
+printf 'model = "gpt-6.2-sol"\n' > "$CODEX_CONFIG"
 set_key .tui.status_line '["model", "git-branch"]'
 answer yes
 assert_exit 0 configure_codex
@@ -215,7 +215,7 @@ assert_file_not_contains "$STUB_LOG" "chatgpt"
 printf '%s\n' 'model = "mine"' > "$CODEX_CONFIG"
 replace_fn ensure_app_quit 'yq -i -p toml -o toml "del(.model)" "$CODEX_CONFIG"'
 assert_exit 0 configure_codex
-assert_eq '"gpt-6.1-sol"' "$(get .model)" "the model after ChatGPT removed yours as it quit"
+assert_eq '"gpt-6.2-sol"' "$(get .model)" "the model after ChatGPT removed yours as it quit"
 load_script ai_tools/codex/install.sh
 
 stub yq "echo 'yq (https://github.com/mikefarah/yq/) version v4.54.1'"

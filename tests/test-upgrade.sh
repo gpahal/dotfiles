@@ -178,13 +178,18 @@ old_commit="$(git -C "$market" rev-parse --short=12 HEAD)"
 mkdir -p "$SANDBOX/gcs"
 echo 0fbfda5a91f4adc311daca25acc99132f40f0b6e > "$SANDBOX/gcs/.gcs-sha"
 echo 1.0.0 > "$SANDBOX/plugin-version"
+# f@m was removed from its marketplace, so it can't update; gcs has no manifest, so g@gcs still tries
+mkdir -p "$market/.claude-plugin"
+echo '{"plugins": [{"name": "a"}, {"name": "b"}]}' > "$market/.claude-plugin/marketplace.json"
 stub claude 'case "$*" in
     "plugin marketplace list --json") echo "[{\"name\": \"m\", \"installLocation\": \"'"$market"'\"}, {\"name\": \"gcs\", \"installLocation\": \"$SANDBOX/gcs\"}, {\"name\": \"dir\", \"installLocation\": \"$SANDBOX\"}]" ;;
     "plugin marketplace update") git -C "'"$market"'" commit -q --allow-empty -m two ;;
     "plugin list --json") echo "[{\"id\": \"a@m\", \"scope\": \"project\", \"version\": \"0.9.0\"},
         {\"id\": \"a@m\", \"scope\": \"user\", \"version\": \"$(cat "$SANDBOX/plugin-version")\"},
         {\"id\": \"b@m\", \"scope\": \"user\", \"version\": \"2.0.0\"}, {\"id\": \"c@m\", \"scope\": \"project\", \"version\": \"3.0.0\"},
-        {\"id\": \"e@builtin\", \"scope\": \"user\", \"version\": \"unknown\"}]" ;;
+        {\"id\": \"e@builtin\", \"scope\": \"user\", \"version\": \"unknown\"},
+        {\"id\": \"f@m\", \"scope\": \"user\", \"version\": \"4.0.0\"}, {\"id\": \"g@gcs\", \"scope\": \"user\", \"version\": \"5.0.0\"}]" ;;
+    "plugin update f@m "*) exit 1 ;;
     "plugin update a@m "*) echo 1.1.0 > "$SANDBOX/plugin-version" ;;
 esac'
 assert_exit 0 upgrade_run upgrade_ai_tools
@@ -195,7 +200,11 @@ assert_contains "$RUN_OUTPUT" "Claude Code marketplaces:
 "
 assert_contains "$RUN_OUTPUT" "Claude Code plugins:
   a@m: 1.0.0 -> 1.1.0
-  b@m: 2.0.0"
+  b@m: 2.0.0
+  g@gcs: 5.0.0"
+assert_contains "$RUN_OUTPUT" "m no longer lists f@m, so it can't update. To remove it: claude plugin uninstall f@m --scope user"
+assert_file_not_contains "$STUB_LOG" "claude plugin update f@m"
+assert_file_contains "$STUB_LOG" "claude plugin update g@gcs --scope user"
 assert_not_contains "$RUN_OUTPUT" "c@m"
 assert_not_contains "$RUN_OUTPUT" "e@builtin"
 

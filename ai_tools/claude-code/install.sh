@@ -38,8 +38,9 @@ CLAUDE_CODE_NO_GIT_WT="git wt isn't installed, so the step didn't register the w
 
 # Values of your own are kept (keepable.sh). Built when used, since tests switch the OS after loading.
 claude_code_keep_list() {
+    # The alias, as /model saves it. Effort is keyed by the full model ID it resolves to.
     CLAUDE_CODE_KEEP=(
-        .model '"claude-opus-5-5"' "$CLAUDE_CODE_NAME's model (model)"
+        .model '"opus"' "$CLAUDE_CODE_NAME's model (model)"
         '.modelSettings["claude-opus-5-5"].effortLevel' '"medium"'
         "$CLAUDE_CODE_NAME's claude-opus-5-5 effort (modelSettings.claude-opus-5-5.effortLevel)"
         '.modelSettings["claude-sonnet-5-5"].effortLevel' '"high"'

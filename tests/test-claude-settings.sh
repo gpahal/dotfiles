@@ -86,7 +86,7 @@ for event in WorktreeCreate WorktreeRemove; do
     assert_exit 1 main
     assert_contains "$RUN_OUTPUT" "$event already runs my-hook.sh"
     assert_eq '["my-hook.sh"]' "$(jq -c '[.hooks[][].hooks[].command]' "$settings")" "hooks with another $event hook"
-    assert_eq claude-opus-5-5 "$(jq -r '.model' "$settings")" "the model with another $event hook"
+    assert_eq opus "$(jq -r '.model' "$settings")" "the model with another $event hook"
     run status
     assert_contains "$RUN_OUTPUT" "missing    Worktree hook: $event already runs my-hook.sh"
     assert_contains "$RUN_OUTPUT" "ok         Settings in ~/.claude/settings.json"
@@ -181,7 +181,7 @@ assert_eq '["Stop"]' "$(jq -c '.hooks | keys' "$settings")" "hooks left after gi
 echo '{}' > "$settings"
 assert_exit 1 main
 assert_eq "null" "$(jq -c '.hooks' "$settings")" "hooks registered without git wt"
-assert_eq "claude-opus-5-5" "$(jq -r '.model' "$settings")" "model set without git wt"
+assert_eq "opus" "$(jq -r '.model' "$settings")" "model set without git wt"
 [ -x "$CLAUDE_CODE_WORKTREE_HOOK" ] || fail "the hook script wasn't copied without git wt"
 run main --status
 assert_contains "$RUN_OUTPUT" "missing    Worktree hook"

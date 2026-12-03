@@ -18,7 +18,7 @@ The members are the models the user names, after the skill name or in their own 
 | Member | Family | Model             |
 | ------ | ------ | ----------------- |
 | A      | Claude | `claude-opus-5-5` |
-| B      | Codex  | `gpt-6.1-sol`     |
+| B      | Codex  | `gpt-6.2-sol`     |
 
 To change a default, edit this table. It is the only place the defaults are set.
 

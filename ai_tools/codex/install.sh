@@ -52,7 +52,7 @@ codex_yq_too_old() {
 # loading. The values are TOML that is also JSON.
 codex_keep_list() {
     CODEX_KEEP=(
-        .model '"gpt-6.1-sol"' "Codex's model (model)"
+        .model '"gpt-6.2-sol"' "Codex's model (model)"
         .model_reasoning_effort '"high"' "Codex's reasoning effort (model_reasoning_effort)"
         .tui.status_line '["model-with-reasoning", "current-dir", "git-branch", "context-used"]'
         "Codex's status line (tui.status_line)"

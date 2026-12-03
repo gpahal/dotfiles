@@ -44,7 +44,7 @@ choose() {
 }
 # shellcheck disable=SC2034 # the step's functions read it
 T3_CODE_SETTINGS="$settings"
-ours='{"instanceId":"claudeAgent","model":"claude-opus-5-5","options":[{"id":"effort","value":"medium"},{"id":"contextWindow","value":"1m"}]}'
+ours='{"instanceId":"claudeAgent","model":"claude-opus-5-5","options":[{"id":"effort","value":"medium"}]}'
 choose '{}'
 assert_eq "$ours" "$(selection)" "the model selection when it was unset"
 
@@ -52,9 +52,8 @@ codex='{"instanceId":"codex","model":"gpt-5.5","options":[{"id":"reasoningEffort
 choose "{\"defaultModelSelection\": $codex}"
 assert_eq "$codex" "$(selection)" "a model of your own without a terminal"
 
-# Your context window goes with your effort
-choose '{"defaultModelSelection": {"instanceId": "claudeAgent", "model": "claude-opus-5-5", "options": [{"id": "effort", "value": "high"}, {"id": "contextWindow", "value": "200k"}]}}'
-assert_eq '{"instanceId":"claudeAgent","model":"claude-opus-5-5","options":[{"id":"effort","value":"high"},{"id":"contextWindow","value":"200k"}]}' \
+choose '{"defaultModelSelection": {"instanceId": "claudeAgent", "model": "claude-opus-5-5", "options": [{"id": "effort", "value": "high"}, {"id": "fastMode", "value": true}]}}'
+assert_eq '{"instanceId":"claudeAgent","model":"claude-opus-5-5","options":[{"id":"effort","value":"high"},{"id":"fastMode","value":true}]}' \
     "$(selection)" "an effort of your own without a terminal"
 
 answer stdin
@@ -75,19 +74,18 @@ choose "{\"defaultModelSelection\": $claude_work}"
 assert_eq "$claude_work" "$(selection)" "a custom Claude instance's model selection"
 assert_contains "$choose_output" "Kept your value for T3 Code's default effort (defaultModelSelection.options effort), high."
 choose '{"defaultModelSelection": {"instanceId": "claude_work", "model": "claude-opus-5-5"}}'
-assert_eq '{"instanceId":"claude_work","model":"claude-opus-5-5","options":[{"id":"effort","value":"medium"},{"id":"contextWindow","value":"1m"}]}' \
+assert_eq '{"instanceId":"claude_work","model":"claude-opus-5-5","options":[{"id":"effort","value":"medium"}]}' \
     "$(selection)" "a custom Claude instance's model selection without an effort"
 
-mine='{"instanceId":"claudeAgent","model":"claude-opus-5-5","options":[{"id":"effort","value":"medium"},{"id":"contextWindow","value":"200k"}]}'
+# An option of your own stays with the repo's effort
+mine='{"instanceId":"claudeAgent","model":"claude-opus-5-5","options":[{"id":"effort","value":"medium"},{"id":"fastMode","value":true}]}'
 choose "{\"defaultModelSelection\": $mine}"
-assert_eq "$mine" "$(selection)" "a context window of your own"
-choose '{"defaultModelSelection": {"instanceId": "claudeAgent", "model": "claude-opus-5-5", "options": [{"id": "effort", "value": "medium"}]}}'
-assert_eq "$ours" "$(selection)" "the model selection without a context window"
-# Replacing your effort or model also sets the repo's context window
+assert_eq "$mine" "$(selection)" "an option of your own"
 answer yes
-choose '{"defaultModelSelection": {"instanceId": "claudeAgent", "model": "claude-opus-5-5", "options": [{"id": "effort", "value": "high"}, {"id": "contextWindow", "value": "200k"}]}}'
-assert_eq "$ours" "$(selection)" "the model selection after replacing your effort"
-choose '{"defaultModelSelection": {"instanceId": "claudeAgent", "model": "claude-sonnet-5", "options": [{"id": "effort", "value": "medium"}, {"id": "contextWindow", "value": "200k"}]}}'
+choose '{"defaultModelSelection": {"instanceId": "claudeAgent", "model": "claude-opus-5-5", "options": [{"id": "effort", "value": "high"}, {"id": "fastMode", "value": true}]}}'
+assert_eq "$mine" "$(selection)" "the model selection after replacing your effort"
+# The repo's model has a fixed context window, so the one picked for yours goes when it's replaced
+choose '{"defaultModelSelection": {"instanceId": "claudeAgent", "model": "claude-sonnet-5", "options": [{"id": "effort", "value": "high"}, {"id": "contextWindow", "value": "200k"}]}}'
 assert_eq "$ours" "$(selection)" "the model selection after replacing your model"
 answer no
 
@@ -97,7 +95,7 @@ assert_eq '{"claudeBackup":{"accentColor":"red","config":{"homePath":"~/.claude-
     "$(jq -cS '.providerInstances' "$settings")" "the provider instances after a merge"
 
 # claude-use's choice of the backup account stays, with your options, even when your model is replaced
-backup='{"instanceId":"claudeBackup","model":"claude-opus-5-5","options":[{"id":"effort","value":"medium"},{"id":"contextWindow","value":"1m"}]}'
+backup='{"instanceId":"claudeBackup","model":"claude-opus-5-5","options":[{"id":"effort","value":"medium"}]}'
 choose "{\"defaultModelSelection\": $backup}"
 assert_eq "$backup" "$(selection)" "the backup account's model selection"
 answer yes

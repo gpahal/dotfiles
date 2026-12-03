@@ -175,27 +175,20 @@ t3_code_server_filter() {
     | (.defaultModelSelection.model // "") as $model
     | if $model == "" or ($model != "'"$T3_CODE_MODEL"'" and '"$T3_CODE_REPLACE_MODEL"')
       then
+        # T3 Code fixes the context window of the repo model, so a window picked for another model goes
         (if .defaultModelSelection.instanceId != "claudeAgent" and .defaultModelSelection.instanceId != "claudeBackup"
           then .defaultModelSelection.options = [] | .defaultModelSelection.instanceId = "claudeAgent"
-          else .
+          else .defaultModelSelection.options |= ((. // []) | map(select(.id != "contextWindow")))
           end)
         | .defaultModelSelection.model = "'"$T3_CODE_MODEL"'"
       else .
       end
-    # The 1m context window goes with our effort; a custom window stays unless model or effort changed
     | if .defaultModelSelection.model == "'"$T3_CODE_MODEL"'"
       then .defaultModelSelection.instanceId //= "claudeAgent"
         | .defaultModelSelection.options |= ((. // [])
-          | (map(select(.id == "effort") | .value) | . == [] or . == ["'"$T3_CODE_EFFORT"'"])
-            as $effort_is_ours
-          | if $effort_is_ours or '"$T3_CODE_REPLACE_EFFORT"'
+          | if (map(select(.id == "effort") | .value) | . == [] or . == ["'"$T3_CODE_EFFORT"'"])
+              or '"$T3_CODE_REPLACE_EFFORT"'
             then set_option("effort"; "'"$T3_CODE_EFFORT"'")
-              | if (any(.[]; .id == "contextWindow") | not)
-                  or $model != "'"$T3_CODE_MODEL"'"
-                  or ($effort_is_ours | not)
-                then set_option("contextWindow"; "1m")
-                else .
-                end
             else .
             end)
       else .

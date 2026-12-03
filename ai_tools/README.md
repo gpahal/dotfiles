@@ -57,7 +57,7 @@ Desktop notifications work in Ghostty, iTerm2, and kitty, inside tmux too. Elsew
 
 - **Defaults (script).** Auto mode, auto memory off, transcripts kept 90 days, no permission rules added. The script resets these each run, so change them in [`claude-code/install.sh`](./claude-code/install.sh), not `/config`. T3 Code sets model, effort, mode, and sandbox per session.
 - **No sandbox.** Commands that auto mode approves run with your full rights. Codex instead runs commands in its sandbox, in `workspace-write` mode. On Ubuntu, agents under the T3 Code service are in the `docker` group, which is root-equivalent.
-- **Model (script).** Opus 5.5 at medium effort.
+- **Model (script).** `opus`, the latest Opus, at medium effort.
 - **Trusted folders (script).** `~/Dev` and each git repo in it, as `~/Dev/<repo>` or `~/Dev/<group>/<repo>`, in both accounts, so Claude Code doesn't ask to trust them. Trusting a folder doesn't cover the repos inside it, so after you clone one, re-run `bash setup.sh claude-code codex`. Until then, `--status` shows it missing.
 - **Interface (script).** Fullscreen TUI, normal key bindings.
 - **Status line (script).** [`claude-code/statusline.sh`](./claude-code/statusline.sh): `Opus 5.5 · medium · ctx 43% · 5h 24% · main`.
@@ -95,7 +95,7 @@ The CLI installs with brew **(script)**, and notifies in Ghostty with no config.
 
 In `~/.codex/config.toml` **(script)**:
 
-- **Model.** `gpt-6.1-sol` at high effort, with concise output.
+- **Model.** `gpt-6.2-sol` at high effort, with concise output.
 - **Permissions.** No prompts in the workspace; anything else goes to a reviewer agent. The sandbox has no network unless you set it under `[sandbox_workspace_write]`.
 - **Status line.** Model and effort, directory, branch, and context used.
 - **Trusted folders.** `~/Dev` and each git repo in it, as for [Claude Code](#settings). A repo you marked untrusted stays untrusted.
@@ -122,7 +122,7 @@ The phone app reaches the laptop through **T3 Connect**, which needs the laptop 
 
 Merged into `~/.t3/userdata/settings.json` and `client-settings.json` **(script)**:
 
-- New threads use Claude Opus 5.5 at medium effort with a 1M context window, in auto mode, each in a worktree under `~/.t3/worktrees`. Your own model or effort is kept.
+- New threads use Claude Opus 5.5 at medium effort, in auto mode, each in a worktree under `~/.t3/worktrees`. Your own model or effort is kept.
 - A **Claude Backup** provider runs Claude Code on the backup account's `~/.claude-backup`, beside T3 Code's own **Claude**, which uses `~/.claude`. `claude-use` picks which one new threads use; see [Two accounts](#two-accounts).
 - Worktree setup actions that existed when the script ran block the agent; a later one needs `"async": false`.
 - T3 removes its worktrees 30 days after last activity, 15 after settling, after merge, or when their last thread is deleted, skipping ones in use or with uncommitted or untracked files. Ignored files such as `.env` go too, unless **Settings → Storage → Keep worktrees with local changes** is **Any local files**.

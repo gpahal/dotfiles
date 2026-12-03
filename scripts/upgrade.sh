@@ -241,6 +241,16 @@ _claude_marketplace_versions() {
 _CLAUDE_UPDATED_PLUGINS_JQ='def updated: select(.scope != "project" and .scope != "local" and .scope != "managed"
     and (.id | endswith("@builtin") | not));'
 
+# _claude_plugin_unlisted <id> <marketplace list JSON>: succeeds when the plugin's marketplace has a
+# manifest that no longer lists it, so `claude plugin update` can't find it. Fails when it can't tell.
+_claude_plugin_unlisted() {
+    local dir
+    dir="$(jq -r --arg m "${1##*@}" '.[]? | select(.name == $m) | .installLocation // empty' <<< "$2" 2>/dev/null)"
+    [ -n "$dir" ] && [ -f "$dir/.claude-plugin/marketplace.json" ] &&
+        jq -e --arg p "${1%@*}" '(.plugins | type) == "array" and all(.plugins[]; .name != $p)' \
+            "$dir/.claude-plugin/marketplace.json" &>/dev/null
+}
+
 _claude_plugin_versions() {
     claude plugin list --json 2>/dev/null |
         jq -r "$_CLAUDE_UPDATED_PLUGINS_JQ"' .[]? | updated | [.id, (.version // "-" | tostring)] | @tsv' 2>/dev/null
@@ -273,10 +283,11 @@ _upgrade_ai_tools_stages() {
 
     # Plugins can add hooks that run as you, so show versions before and after for review.
     if command -v claude &>/dev/null; then
-        local id scope version plugins rows before=""
+        local id scope version plugins rows marketplaces before=""
         before="$(_claude_marketplace_versions)"
         claude plugin marketplace update || _stage_failed "claude marketplaces" "$?"
         _print_versions "Claude Code marketplaces:" "$before" "$(_claude_marketplace_versions)"
+        marketplaces="$(claude plugin marketplace list --json 2>/dev/null)" || marketplaces=""
         # fd 3 keeps the terminal as stdin for claude plugin update's prompts
         if plugins="$(claude plugin list --json)" && rows="$(jq -er "$_CLAUDE_UPDATED_PLUGINS_JQ"'
             if type != "array" then error("expected a plugin list") else . end |
@@ -286,6 +297,10 @@ _upgrade_ai_tools_stages() {
             before=""
             while IFS=$'\t' read -r -u 3 id scope version; do
                 [ -n "$id" ] || continue
+                if _claude_plugin_unlisted "$id" "$marketplaces"; then
+                    echo "${id##*@} no longer lists $id, so it can't update. To remove it: claude plugin uninstall $id --scope $scope"
+                    continue
+                fi
                 before+="$id"$'\t'"$version"$'\n'
                 claude plugin update "$id" --scope "$scope" || _stage_failed "claude plugin $id" "$?"
             done 3<<< "$rows"

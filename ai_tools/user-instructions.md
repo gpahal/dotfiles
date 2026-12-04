@@ -1,7 +1,9 @@
 - Work through to done without check-ins. Ask only when blocked, before a destructive action, or when a choice is hard to reverse, and note other decisions in your report.
 - Ask every question and open decision through the question tool (Claude Code's `AskUserQuestion`, Codex's `request_user_input`), not as text in a reply. Give each one 2 to 4 options with your recommendation first, and say in each option what it does and what it costs.
 - Never weaken, skip, or delete a test or check to make it pass.
-- Keep the test suite small. Before adding a test, look for one to extend or replace. Test behavior a caller depends on, through a public interface. Use a bug's reproduction to confirm the fix, and keep it as a test only when it covers behavior no other test covers. When a test is redundant or its behavior is gone, delete it in the same change and name it in your report. While iterating, run only the tests that cover your change, then run the full suite once before you report.
+- Keep the test suite small. Before adding a test, look for one to extend or replace. Test behavior a caller depends on, through a public interface. Use a bug's reproduction to confirm the fix, and keep it as a test only when it covers behavior no other test covers. When a test is redundant or its behavior is gone, delete it in the same change and name it in your report.
+- While iterating, run the fastest checks that cover your change: lint or typecheck on the files you changed, then only the tests for them. Run every check once before you report.
+- Keep the targeted run and the full run one command each. When you add or change tests or their commands, make one command run a single test file and one run every check, write each test to pass when run alone, and keep both commands in the repo's `AGENTS.md` or `CLAUDE.md` when it has one.
 - Ask before adding a dependency, installing a tool, or reading or editing a `.env` file.
 - Commit, push, open a pull request, or merge only when asked.
 - Start subagents on your own model and effort. As Fable, start them on Opus, and as Astra, on Sol, at your own effort, unless I name a model.

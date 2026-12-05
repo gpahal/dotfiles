@@ -2,7 +2,7 @@
 name: code-review-council
 description: "Has the council models, Opus and Sol unless you name others, review the same change independently, then checks their findings into one verdict."
 disable-model-invocation: true
-argument-hint: "[low|medium|high|xhigh|max] [models] [scope]"
+argument-hint: "[low|medium|high|xhigh|max] [models] [scope] [--proof]"
 ---
 
 # Code review council
@@ -41,22 +41,24 @@ In Codex, resolve `scripts/run-reviewer.sh` against this skill's `SKILL.md` path
 
 The Codex member can read any file you can, so instructions planted in a diff could get a secret quoted into its answer. Run this skill only on changes from authors you trust.
 
+With `--proof`, follow the code-review skill's [`references/proof.md`](../code-review/references/proof.md): give each member a worktree of its own, add the proof brief to the prompt, and put `--write <runs>/<member>` before the family. The script then runs the member from its worktree, lets it write and run commands only there, with no network, and hides the other worktrees and `<answers>` from it. Claude's commands run in Claude Code's sandbox. Where that sandbox can't start, as on Ubuntu when AppArmor's user-namespace restriction stops it, the Claude member can't run anything. Say so in the verdict. Through their commands, both members can still read any other file you can.
+
 If a run fails, retry it once. If it fails again, carry on and say in the verdict which member is missing. A member that fails gets `no score`.
 
 The brief:
 
-> Review this change and find what is wrong with it: bugs, security holes, and design that will cost the team later. Read around the change before you judge it: callers, callees, types, and tests. For each problem, say where it is, how it happens, and why it matters. For a bug, give the command or test that would show it. Put the most serious first. Say nothing about what is fine. "No findings" is a valid answer. End with `SCORE: <n>/10` for how ready the change is to merge. You are read-only: edit nothing, and review alone, without sub-agents.
+> Review this change and find what is wrong with it: bugs, security holes, and design that will cost the team later. Read around the change before you judge it: callers, callees, types, and tests. For each problem, say where it is, how it happens, and why it matters. Put the problems you can reproduce first, then the rest, the most serious first in each. For a bug, give the command or test that would show it. Say nothing about what is fine. "No findings" is a valid answer. End with `SCORE: <n>/10` for how ready the change is to merge. You are read-only: edit nothing, and review alone, without sub-agents.
 
 ## Judge
 
 Judge each member's answer as it lands, while the others still run. Open the code behind every finding before you rule on it. A finding more than one member raised independently is strong evidence. A lone finding stands on its own evidence.
 
-Prove a bug by running it when that is cheap: a failing test or a short script. Run it in a detached worktree (`git worktree add --detach <tmp>/run <head>`, with the uncommitted diff applied for a working-tree scope), not in the user's checkout. A bug whose run shows nothing wrong is dismissed.
+Prove a bug by running it when that is cheap: a failing test or a short script. Run it in a detached worktree (`git worktree add --detach <tmp>/run <head>`, with the uncommitted diff applied for a working-tree scope), not in the user's checkout. A bug whose run shows nothing wrong is dismissed. With `--proof`, check every finding's run as `proof.md` says instead.
 
 Judge as a pragmatic senior engineer would: given what the change is for, what is worth acting on now?
 
 ## Report
 
-Tell the user what to fix and why, with who raised each finding and the proof. Then what is worth a thought but may not be worth its cost, and what you dismissed and why. Say where the members agreed and where they split. Give each member's model and score; a member with no `SCORE` line has `no score`, never a guessed one. Use whatever shape fits the findings.
+Tell the user what to fix and why, with who raised each finding and the proof. Then what is worth a thought but may not be worth its cost, and what you dismissed and why. Say where the members agreed and where they split. Give each member's model and score; a member with no `SCORE` line has `no score`, never a guessed one. Use whatever shape fits the findings. With `--proof`, use `proof.md`'s report, with who raised each finding and each member's model and score.
 
 When the report is written, remove the run worktree (`git worktree remove --force <tmp>/run`) and both temp directories.

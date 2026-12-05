@@ -1,7 +1,7 @@
 ---
 name: code-review
 description: Reviews a diff, PR, commit, or set of files for bugs, checks each finding, and reports them ranked. Use when the user asks to review code, a branch, a PR, or uncommitted work, or to find bugs before merging.
-argument-hint: "[deep] [scope] [--fix] [--comment]"
+argument-hint: "[deep] [scope] [--proof] [--fix] [--comment]"
 ---
 
 # Code review
@@ -33,11 +33,15 @@ Report a finding when it meaningfully affects correctness, security, performance
 
 ## Report
 
-Start with the scope line. List the findings, most serious first. For each one give the `file:line`, how it happens, what goes wrong, and a fix when you have one. Say which findings should block the merge. If there are none, write `No findings.`
+Start with the scope line. List the findings you can reproduce first, then the rest, each group most serious first. For each one give the `file:line`, how it happens, what goes wrong, for a bug the command or test that would show it, and a fix when you have one. Say which findings should block the merge. If there are none, write `No findings.`
 
 End with a verdict: is the change safe to merge, and why. Add what you couldn't check.
 
 If your tools include a findings-report tool, such as Claude Code's `ReportFindings`, report the findings through one call to it instead of printing them.
+
+## Proof mode
+
+With `--proof`, follow [`references/proof.md`](references/proof.md) and report in its shape. You are the reviewer: run your repros in a worktree of your own, never in the user's checkout. Going deep, give each sub-agent its own worktree and the proof brief.
 
 ## Fix and comment
 

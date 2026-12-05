@@ -2,7 +2,7 @@
 name: code-review-council-loop
 description: "Has every council model, Opus and Sol unless you name others, review a change and settles each finding with them until all of them and the author agree. With --fix, also fixes what holds up between rounds."
 disable-model-invocation: true
-argument-hint: "[low|medium|high|xhigh|max] [models] [scope] [--fix]"
+argument-hint: "[low|medium|high|xhigh|max] [models] [scope] [--proof] [--fix]"
 ---
 
 # Code review council loop

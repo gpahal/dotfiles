@@ -2,7 +2,7 @@
 name: code-review-loop
 description: "Has a model from the other family review a change and settles each finding with it until the reviewer and the author agree. With --fix, also fixes what holds up between rounds."
 disable-model-invocation: true
-argument-hint: "[low|medium|high|xhigh|max] [scope] [--fix]"
+argument-hint: "[low|medium|high|xhigh|max] [scope] [--proof] [--fix]"
 ---
 
 # Code review loop
@@ -17,12 +17,16 @@ Take the reviewer's model from the Council table in the code-review-council skil
 
 Edit nothing in scope while a review runs. A run that fails or times out is not an approval: retry it once, then tell the user.
 
+## Proof mode
+
+With `--proof`, the reviewer proves each finding as the code-review skill's `references/proof.md` (`../code-review/references/proof.md`) says, and runs with `--write` as the council skill's _Run the members_ section says. Each round, give the reviewer a fresh worktree of the current change, and remove the last round's once you have rerun its repros. A judgement call is never a blocker or a should.
+
 ## Rounds
 
 The budget is 3 rounds. Go to 5 only when the user asks, or when the change touches auth, permissions, data loss, or concurrency and a real finding is still open.
 
 1. **Scope.** Work out the scope and the intent with the code-review skill's `references/scope.md` (`../code-review/references/scope.md`). Leave unrelated changes alone. Run the checks that cover the change first. With `--fix`, fix what the change broke before sending it. Without `--fix`, put the failures in the report.
-2. **Round 1.** Ask for a full review. The brief asks the reviewer to find what is wrong with the change given its intent, to hold the change to its smallest form, and to answer in this shape:
+2. **Round 1.** Ask for a full review. The brief asks the reviewer to find what is wrong with the change given its intent, to hold the change to its smallest form, to put the findings it can reproduce first with the command or test that would show each bug, and to answer in this shape:
 
    ```
    VERDICT: APPROVE or CHANGES

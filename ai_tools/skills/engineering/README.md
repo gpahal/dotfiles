@@ -15,6 +15,9 @@ Only when you type them. The first four are the feature workflow.
 - **[code-review-loop](./code-review-loop/SKILL.md)**: Review by the other model family, with each finding argued until both agree. `--fix` also fixes between rounds.
 - **[code-review-council-loop](./code-review-council-loop/SKILL.md)**: The same loop with every council model, or the models you name, as a reviewer.
 - **[best-of](./best-of/SKILL.md)**: Run several attempts at one task and keep the best parts.
+- **[autopilot](./autopilot/SKILL.md)**: Drive a task to a checkable done condition in its own worktree while you're away, one verified step at a time.
+- **[ship](./ship/SKILL.md)**: Prove, review, open, and babysit a PR until it's ready for you to merge.
+- **[land](./land/SKILL.md)**: The same as ship, then squash-merge the PR.
 
 ## Model-invoked
 
@@ -26,3 +29,5 @@ When you type them, or when the model reaches for them.
 - **[spec-check](./spec-check/SKILL.md)**: Review a change against the repo's standards and the spec.
 - **[diagnose](./diagnose/SKILL.md)**: Diagnosis loop for hard bugs and performance regressions.
 - **[walkthrough](./walkthrough/SKILL.md)**: Generate a bash wizard for steps only a human can do.
+- **[open-pr](./open-pr/SKILL.md)**: Open a PR whose title says why and whose body starts with the problem.
+- **[babysit-pr](./babysit-pr/SKILL.md)**: Watch a PR through checks and review bots, fixing what fails, within set limits.

@@ -1,0 +1,5 @@
+interface:
+  display_name: "Land"
+  short_description: "Prove, review, open, babysit, and merge a PR"
+policy:
+  allow_implicit_invocation: false

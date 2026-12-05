@@ -1,0 +1,5 @@
+interface:
+  display_name: "Autopilot"
+  short_description: "Drive a task to a checkable done condition"
+policy:
+  allow_implicit_invocation: false

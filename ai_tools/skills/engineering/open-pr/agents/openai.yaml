@@ -1,0 +1,3 @@
+interface:
+  display_name: "Open PR"
+  short_description: "Open a PR that leads with the problem"

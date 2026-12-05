@@ -1,0 +1,5 @@
+interface:
+  display_name: "Ship"
+  short_description: "Prove, review, and ready a PR without merging"
+policy:
+  allow_implicit_invocation: false

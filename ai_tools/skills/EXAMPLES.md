@@ -31,6 +31,17 @@ One example per skill. Type `/name` in Claude Code and `$name` in Codex. Everyth
 /build rate-limiter-fixes
 ```
 
+## PRs and unattended runs
+
+```
+/open-pr
+/babysit-pr #482
+/ship with proof
+/land
+/autopilot make the parser test suite pass, then ship
+/autopilot cut cold start below 300 ms, at least 15 attempts
+```
+
 ## Bugs, docs, and manual steps
 
 ```
@@ -54,7 +65,7 @@ One example per skill. Type `/name` in Claude Code and `$name` in Codex. Everyth
 ```
 /catch-up
 /simpler
-/decisions since the last commit --check
+/decisions since the last commit
 /handoff the migration is half done, next session finishes the backfill
 /retro last two weeks
 ```

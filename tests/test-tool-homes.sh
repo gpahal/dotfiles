@@ -6,7 +6,7 @@
 # shellcheck source=lib.sh
 source "$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 
-for cmd in brew curl claude codex bwrap; do
+for cmd in brew curl claude codex bwrap dpkg-query; do
     stub "$cmd" 'exit 1'
 done
 

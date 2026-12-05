@@ -60,7 +60,7 @@ Set up the laptop first: Ubuntu's **SSH key** manual step runs on the laptop.
 | `chrome` | Installs Google Chrome from Google's apt repo, and removes Firefox. Ubuntu only |
 | `logitech` | Installs Solaar from the Solaar team's PPA in place of Logi Options+, and gives the [MX Master 4](#mouse-and-keyboard) the laptop's settings and buttons. Ubuntu only |
 | `monitor-input` | Installs ddcutil and the service that switches the [monitor's input](#monitor-input). Ubuntu only |
-| `claude-code` | Installs [Claude Code](./ai_tools/README.md#claude-code) and sets both accounts' settings, status line, hooks, and instructions |
+| `claude-code` | Installs [Claude Code](./ai_tools/README.md#claude-code) and sets both accounts' settings, status line, hooks, and instructions. On Ubuntu, lets its sandbox start |
 | `claude-desktop` | Installs the Claude [desktop app](./ai_tools/README.md#desktop-app), opens it at login, and sets its preferences |
 | `codex` | Installs the [Codex](./ai_tools/README.md#codex) CLI, and sets its config and instructions |
 | `t3-code` | Installs [T3 Code](./ai_tools/README.md#t3-code) and sets its settings. On Ubuntu, runs its server as a service |

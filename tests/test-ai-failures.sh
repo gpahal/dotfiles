@@ -5,6 +5,9 @@
 # A failed install or settings write fails the AI tool steps after they set up the rest.
 # shellcheck source=lib.sh
 source "$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
+# Claude Code's sandbox already works on Ubuntu; test-claude-sandbox.sh sets it up
+stub_apt_packages bubblewrap socat
+stub bwrap
 stub brew 'exit 1'
 stub pgrep 'exit 1'
 

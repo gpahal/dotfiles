@@ -7,15 +7,21 @@ set -euo pipefail
 # which gets the same settings and instructions. Each also trusts ~/Dev and its git repos
 # (ai_tools/lib/dev-trust.sh). claude-use, copied to ~/.local/bin, picks the account that `claude`
 # (zsh/functions.zsh) and new T3 Code threads use.
+# On Ubuntu it installs apt packages and adds rules to AppArmor's bwrap profiles so Claude Code's
+# sandbox can start, whatever HOME is; test in an Ubuntu VM.
 
 # shellcheck source=../../lib/common.sh
 source "$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/lib/common.sh"
+# shellcheck source=../../lib/system.sh
+source "$DOTFILES_DIR/lib/system.sh"
 # shellcheck source=../lib/keepable.sh
 source "$DOTFILES_DIR/ai_tools/lib/keepable.sh"
 # shellcheck source=../lib/tool-home.sh
 source "$DOTFILES_DIR/ai_tools/lib/tool-home.sh"
 # shellcheck source=../lib/dev-trust.sh
 source "$DOTFILES_DIR/ai_tools/lib/dev-trust.sh"
+# shellcheck source=../lib/bwrap.sh
+source "$DOTFILES_DIR/ai_tools/lib/bwrap.sh"
 
 # shellcheck disable=SC2034 # run_steps reads it
 STEP_NEEDS="homebrew"
@@ -35,6 +41,19 @@ CLAUDE_CODE_WORKTREE_HOOK="$CLAUDE_CODE_HOME/hooks/worktree-hook.sh"
 CLAUDE_CODE_USE="$HOME/.local/bin/claude-use"
 # Registered without git wt, every `claude -w` and isolated subagent would fail.
 CLAUDE_CODE_NO_GIT_WT="git wt isn't installed, so the step didn't register the worktree hook. Run bash setup.sh git, then re-run this step."
+
+# Ubuntu's files for site additions to the bwrap and unpriv_bwrap profiles in BWRAP_PROFILE
+BWRAP_LOCAL_RULES=/etc/apparmor.d/local/bwrap-userns-restrict
+UNPRIV_BWRAP_LOCAL_RULES=/etc/apparmor.d/local/unpriv_bwrap
+# Claude Code's sandbox runs its seccomp helper, the claude binary itself, inside bwrap, and the
+# helper makes its own user namespace, which needs capabilities that unpriv_bwrap denies. These
+# rules run that one binary under bwrap's profile alone; what it runs is stacked again. They match
+# the native installer's versions by path, so a self-update stays covered, and need rule priority,
+# which 26.04's AppArmor has, to win over the profiles' rule for every other program.
+CLAUDE_CODE_VERSIONS_RULE_PATH='@{HOME}/.local/share/claude/versions/*'
+CLAUDE_CODE_BWRAP_RULE="priority=1 allow ix $CLAUDE_CODE_VERSIONS_RULE_PATH,"
+CLAUDE_CODE_UNPRIV_BWRAP_RULE="priority=1 allow px $CLAUDE_CODE_VERSIONS_RULE_PATH -> bwrap,"
+CLAUDE_CODE_RULES_COMMENT="# Claude Code's sandbox helper, from the dotfiles' claude-code step"
 
 # Values of your own are kept (keepable.sh). Built when used, since tests switch the OS after loading.
 claude_code_keep_list() {
@@ -164,6 +183,140 @@ install_claude_code() {
             echo "  The Claude Code installer finished, but there's no claude on PATH or in ~/.local/bin." >&2
             return 1
         fi
+    fi
+}
+
+# The real binary `claude` runs, or nothing when Claude Code isn't installed
+claude_code_binary() {
+    local claude
+    claude="$(claude_code_path)" && readlink -f "$claude"
+}
+
+# The homes @{HOME} matches, as an extended regex
+CLAUDE_CODE_RULE_HOMES='/home/[^/]+|/root'
+
+# Succeeds for a path the AppArmor rules match
+claude_code_rules_cover() {
+    [[ "$1" =~ ^($CLAUDE_CODE_RULE_HOMES)/\.local/share/claude/versions/[^/]+$ ]]
+}
+
+claude_code_sandbox_packages() {
+    apt_installed bubblewrap && apt_installed socat
+}
+
+# Prints a command that starts Claude Code's seccomp helper inside bwrap as Claude Code's sandbox
+# does: from a shell, through an open file descriptor, with ARGV0 picking the helper in the binary
+claude_code_sandbox_check() {
+    printf '%s' "bwrap --unshare-user --unshare-pid --cap-drop ALL --ro-bind / / --proc /proc" \
+        " --dev /dev -- /bin/sh -c 'ARGV0=apply-seccomp exec /proc/self/fd/3 /bin/true' 3< $1"
+}
+
+# claude_code_sandbox_works <claude binary>
+claude_code_sandbox_works() {
+    bwrap --unshare-user --unshare-pid --cap-drop ALL --ro-bind / / --proc /proc --dev /dev \
+        --die-with-parent -- /bin/sh -c 'ARGV0=apply-seccomp exec /proc/self/fd/3 /bin/true' \
+        3< "$1" &>/dev/null
+}
+
+# claude_code_sandbox_can_fix <claude binary>: fails, saying why, unless the rules can let the
+# sandbox start
+claude_code_sandbox_can_fix() {
+    bwrap_profile_can_fix "Claude Code's sandbox can't start" "$(claude_code_sandbox_check "$1")" || return 1
+    if ! claude_code_rules_cover "$1"; then
+        echo "  Claude Code runs from $1, which AppArmor's rules for its sandbox don't match:" >&2
+        echo "  they match the native installer's ~/.local/share/claude/versions. Reinstall it with" >&2
+        echo "  the native installer: curl -fsSL https://claude.ai/install.sh | bash" >&2
+        return 1
+    fi
+    require_cmd apparmor_parser
+}
+
+# claude_code_add_rule <file> <rule>: appends the rule after a comment, keeping what's there
+claude_code_add_rule() {
+    local file="$1" rule="$2" new status=0
+    ! has_line "$rule" "$file" || return 0
+    new="$(mktemp)" || return 1
+    if [ -e "$file" ]; then
+        cp "$file" "$new" && end_with_newline "$new" || status=1
+    fi
+    if [ "$status" -eq 0 ]; then
+        printf '%s\n' "$CLAUDE_CODE_RULES_COMMENT" "$rule" >> "$new" && install_root_file "$new" "$file" ||
+            status=1
+    fi
+    rm -f "$new"
+    if [ "$status" -ne 0 ]; then
+        echo "  Couldn't add the rule for Claude Code's sandbox to $file." >&2
+        return 1
+    fi
+    echo "  Added the rule for Claude Code's sandbox helper to $file"
+}
+
+add_claude_code_sandbox_rules() {
+    claude_code_add_rule "$BWRAP_LOCAL_RULES" "$CLAUDE_CODE_BWRAP_RULE" || return 1
+    claude_code_add_rule "$UNPRIV_BWRAP_LOCAL_RULES" "$CLAUDE_CODE_UNPRIV_BWRAP_RULE" || return 1
+    sudo apparmor_parser -r "$BWRAP_PROFILE"
+}
+
+# Per https://code.claude.com/docs/en/sandboxing, whose AppArmor profile for /usr/bin/bwrap would
+# take the name of Ubuntu's own bwrap profile and lift its restriction for every program
+setup_claude_code_sandbox() {
+    echo "Setting up Claude Code's sandbox..."
+    local claude pending=() packages=() rules=false
+    if ! claude="$(claude_code_binary)"; then
+        echo "  Claude Code isn't installed, so its sandbox can't be set up." >&2
+        return 1
+    fi
+    apt_installed bubblewrap || packages+=(bubblewrap)
+    apt_installed socat || packages+=(socat)
+    if [ ${#packages[@]} -gt 0 ]; then
+        pending+=("Install ${packages[*]}, which Claude Code's sandbox runs commands with")
+        # Whether the sandbox needs the rules shows once bwrap is installed
+        if userns_restricted; then
+            claude_code_sandbox_can_fix "$claude" || return 1
+            rules=true
+            pending+=("Add rules to AppArmor's bwrap profiles in $(dirname "$BWRAP_LOCAL_RULES") so Claude Code's sandbox helper can make its user namespace, if it then can't, and reload them")
+        fi
+    elif claude_code_sandbox_works "$claude"; then
+        echo "  Claude Code's sandbox already works."
+        return 0
+    else
+        claude_code_sandbox_can_fix "$claude" || return 1
+        rules=true
+        pending+=("Add rules to AppArmor's bwrap profiles in $(dirname "$BWRAP_LOCAL_RULES") so Claude Code's sandbox helper can make its user namespace, and reload them")
+    fi
+
+    confirm_sudo_changes "${pending[@]}" || return 0
+    if [ ${#packages[@]} -gt 0 ]; then
+        apt_install_fresh "${packages[@]}" || return 1
+    fi
+    if "$rules" && ! claude_code_sandbox_works "$claude"; then
+        add_claude_code_sandbox_rules || return 1
+    fi
+    if ! claude_code_sandbox_works "$claude"; then
+        echo "  Claude Code's sandbox still can't start. Check:" >&2
+        echo "  $(claude_code_sandbox_check "$claude")" >&2
+        return 1
+    fi
+    echo "  Claude Code's sandbox works now."
+}
+
+# claude_code_status_sandbox <claude binary, or empty when not installed>
+claude_code_status_sandbox() {
+    if is_macos; then
+        status_item skipped "Claude Code's sandbox: macOS's built-in sandbox needs no setup"
+        return 0
+    fi
+    status_check "Claude Code's sandbox: bubblewrap and socat installed" claude_code_sandbox_packages
+    if [ -z "$1" ]; then
+        status_item unknown "Claude Code's sandbox can start: Claude Code isn't installed"
+    elif ! command -v bwrap &>/dev/null; then
+        status_item missing "Claude Code's sandbox can start: bubblewrap isn't installed; run bash setup.sh claude-code"
+    elif claude_code_sandbox_works "$1"; then
+        status_item ok "Claude Code's sandbox can start"
+    elif userns_restricted && ! claude_code_rules_cover "$1"; then
+        status_item missing "Claude Code's sandbox can start: Claude Code runs from $1, which the AppArmor rules don't match; reinstall it with the native installer"
+    else
+        status_item missing "Claude Code's sandbox can start: run bash setup.sh claude-code"
     fi
 }
 
@@ -357,6 +510,7 @@ status() {
         status_item missing "Claude Code"
         status_item unknown "Signed in to Claude Code: Claude Code isn't installed"
     fi
+    claude_code_status_sandbox "$(claude_code_binary || true)"
     if ! claude_code_home_ok && ! tool_home_guard --status "Claude Code settings, status line, and instructions" \
         "Claude Code" CLAUDE_CONFIG_DIR "$CLAUDE_CODE_HOME"; then
         return 0
@@ -382,6 +536,9 @@ apply() {
     [ -x "$CLAUDE_CODE_WORKTREE_HOOK" ] || register_hook=false
     claude_code_apply_account "$register_hook" || status=1
     claude_code_in_backup claude_code_apply_account "$register_hook" || status=1
+    if is_ubuntu; then
+        setup_claude_code_sandbox || status=1
+    fi
     if ! claude_code_have_git_wt; then
         echo "  $CLAUDE_CODE_NO_GIT_WT" >&2
         return 1

@@ -21,6 +21,7 @@ One example per skill. Type `/name` in Claude Code and `$name` in Codex. Everyth
 /code-review
 /code-review deep #482 --comment
 /code-review-council high the last commit
+/code-review-council --proof since main
 /code-review-loop
 /code-review-loop --fix
 /code-review-council-loop since main

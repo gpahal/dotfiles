@@ -1,6 +1,6 @@
 # Engineering
 
-Skills for code work. The review skills and fix-docs share one scope syntax: [`code-review/references/scope.md`](./code-review/references/scope.md).
+Skills for code work. The review skills and fix-docs share one scope syntax: [`code-review/references/scope.md`](./code-review/references/scope.md). The four review skills take `--proof`, which keeps only the findings a run shows: [`code-review/references/proof.md`](./code-review/references/proof.md).
 
 ## User-invoked
 

@@ -124,6 +124,57 @@ assert_file_contains "$STUB_LOG" "--add-dir $(pwd -P)/rel "
 CDPATH="$SANDBOX/decoy" assert_exit 2 bash "$RUNNER" claude model high rel/prompt.md ans/answer.md
 assert_contains "$RUN_OUTPUT" "'$(pwd)/ans/answer.md' is inside the repo under review"
 
+# --write: each reviewer works in its own worktree, hidden from the others, and can't read answers
+git_commit "$REPO" --allow-empty -m one
+RUNS="$SANDBOX/runs"
+mkdir "$RUNS"
+git worktree add -q --detach "$RUNS/a" HEAD
+git worktree add -q --detach "$RUNS/b" HEAD
+ARGS="$SANDBOX/args"
+# after <flag>: the args after it, up to the next flag
+after() {
+    awk -v flag="$1" 'on && /^-/ { exit } on; $0 == flag { on = 1 }' "$ARGS" | paste -sd' ' -
+}
+stub claude 'pwd -P > "$SANDBOX/cwd"
+printf "%s\n" "$@" > "$SANDBOX/args"
+echo "No findings."'
+assert_exit 0 bash "$RUNNER" --write "$RUNS/a" claude model high "$PROMPT" "$OUT"
+assert_file_contains "$OUT" "No findings."
+assert_eq "$RUNS/a" "$(cat "$SANDBOX/cwd")" "the writable reviewer's directory"
+assert_eq "Read Grep Glob Bash" "$(after --tools)" "the writable reviewer's tools"
+# Bash runs only through the sandbox's own approval, so it's off if Claude drops the settings
+assert_eq "Read Grep Glob" "$(after --allowedTools)" "the tools allowed outside the sandbox"
+settings="$(after --settings)"
+assert_eq true "$(jq '.sandbox | .enabled and .failIfUnavailable and .autoAllowBashIfSandboxed and .allowUnsandboxedCommands == false' <<< "$settings")" "the sandbox settings"
+assert_eq "[\"$RUNS\",\"$SANDBOX/answers\"] [\"$RUNS/a\"] [\"$SANDBOX/prompts\"]" \
+    "$(jq -c '.sandbox.filesystem | .denyRead, .allowRead, .denyWrite' <<< "$settings" | paste -sd' ' -)" "the sandbox's paths"
+stub codex 'printf "%s\n" "$@" > "$SANDBOX/args"
+while [ $# -gt 0 ]; do
+    [ "$1" != --output-last-message ] || answer="$2"
+    shift
+done
+echo "No findings." > "$answer"'
+assert_exit 0 bash "$RUNNER" --write "$RUNS/b" codex gpt-test high "$PROMPT" "$OUT"
+assert_eq "$RUNS/b" "$(after --cd)" "the writable codex reviewer's directory"
+assert_file_contains "$ARGS" "permissions.review.filesystem={\"/\" = \"read\", \"$RUNS\" = \"none\", \"$SANDBOX/answers\" = \"none\", \"$RUNS/b\" = \"write\"}"
+assert_file_not_contains "$ARGS" read-only
+
+# refused <message> <run-reviewer.sh args>...: refused before a reviewer starts
+refused() {
+    local message="$1"
+    shift
+    assert_exit 2 bash "$RUNNER" "$@"
+    assert_contains "$RUN_OUTPUT" "$message"
+    assert_eq "" "$(cat "$STUB_LOG")" "the reviewers started for: $message"
+}
+refused "isn't the top of a worktree" --write "$REPO" claude model high "$PROMPT" "$OUT"
+refused "isn't the top of a worktree" --write "$SANDBOX/prompts-answers" claude model high "$PROMPT" "$OUT"
+refused "inside the worktrees' directory" --write "$RUNS/a" codex model high "$PROMPT" "$RUNS/a/answer.md"
+# The reviewer can't read a sibling, so one that isn't a worktree would vanish from its view
+mkdir "$RUNS/notes"
+refused "'$RUNS/notes' isn't a worktree of this repo" --write "$RUNS/a" claude model high "$PROMPT" "$OUT"
+rmdir "$RUNS/notes"
+
 MATERIALIZE="$REPO_DIR/ai_tools/skills/engineering/code-review/scripts/materialize-head.sh"
 HIST="$SANDBOX/hist repo"
 git init -q "$HIST"

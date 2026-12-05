@@ -142,6 +142,9 @@ if [[ -n "$worktree" ]]; then
     esac
     dir="$wt"
 fi
+# The flag check in scripts/check-ai-settings.sh reads each family's flags from its case branch
+writable=false
+[[ -z "$worktree" ]] || writable=true
 
 # A retry reuses the same out-file, so clear the last attempt's answer first.
 rm -f "$out" "$log"
@@ -158,24 +161,31 @@ set -m
 case "$family" in
     claude)
         tools=(Read Grep Glob)
-        writable=()
-        if [[ -n "$worktree" ]]; then
+        sandbox=()
+        if "$writable"; then
             # Bash isn't in --allowedTools: autoAllowBashIfSandboxed allows it only in the sandbox
             tools+=(Bash)
-            writable=(--settings "{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true,\"allowUnsandboxedCommands\":false,\"autoAllowBashIfSandboxed\":true,\"filesystem\":{\"denyRead\":[$(quoted "$runs"),$(quoted "${out_real%/}")],\"allowRead\":[$(quoted "$wt")],\"denyWrite\":[$(quoted "$prompt_real")]}}}")
+            sandbox=(
+                --settings "{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true,\"allowUnsandboxedCommands\":false,\"autoAllowBashIfSandboxed\":true,\"filesystem\":{\"denyRead\":[$(quoted "$runs"),$(quoted "${out_real%/}")],\"allowRead\":[$(quoted "$wt")],\"denyWrite\":[$(quoted "$prompt_real")]}}}"
+            )
         fi
         (cd "$dir" && exec claude -p --model "$model" --effort "$effort" \
             --restricted --strict-mcp-config \
             --tools "${tools[@]}" --permission-mode dontAsk --allowedTools Read Grep Glob \
-            ${writable[@]+"${writable[@]}"} \
+            ${sandbox[@]+"${sandbox[@]}"} \
             --add-dir "$prompt_dir" --no-session-persistence --output-format text \
             <"$prompt" >"$out" 2>"$log") &
         ;;
     codex)
-        sandbox=(--sandbox read-only)
-        if [[ -n "$worktree" ]]; then
+        sandbox=(
+            --sandbox read-only
+        )
+        if "$writable"; then
             # The most specific path wins, so the worktree stays writable inside the hidden $runs
-            sandbox=(-c 'default_permissions="review"' -c "permissions.review.filesystem={\"/\" = \"read\", $(quoted "$runs") = \"none\", $(quoted "${out_real%/}") = \"none\", $(quoted "$wt") = \"write\"}")
+            sandbox=(
+                -c 'default_permissions="review"'
+                -c "permissions.review.filesystem={\"/\" = \"read\", $(quoted "$runs") = \"none\", $(quoted "${out_real%/}") = \"none\", $(quoted "$wt") = \"write\"}"
+            )
         fi
         # multi_agent is off because --ephemeral sessions can't start sub-agents. Auth still
         # works without the user config: it lives in $CODEX_HOME/auth.json.

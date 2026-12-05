@@ -12,6 +12,8 @@ Only when you type them.
 - **[write-docs](./write-docs/SKILL.md)**: Write or review docs, PR descriptions, and commit messages.
 - **[why](./why/SKILL.md)**: Answer "why does X work this way" with cited evidence.
 - **[simpler](./simpler/SKILL.md)**: Restate the last message in plain words, with the missing context.
+- **[retro](./retro/SKILL.md)**: Find mistakes agents keep making in this repo and fix their causes.
+- **[trim-agent-docs](./trim-agent-docs/SKILL.md)**: Cut an agent doc to the lines that change what agents do, by running it.
 
 ## Model-invoked
 

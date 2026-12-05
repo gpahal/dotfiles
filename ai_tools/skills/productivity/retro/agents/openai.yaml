@@ -1,0 +1,5 @@
+interface:
+  display_name: "Retro"
+  short_description: "Find repeated agent mistakes and fix their causes"
+policy:
+  allow_implicit_invocation: false

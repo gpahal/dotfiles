@@ -45,6 +45,7 @@ One example per skill. Type `/name` in Claude Code and `$name` in Codex. Everyth
 /write-docs write the README section for the new export command
 /unslop the PR description
 /write-agent-docs tighten AGENTS.md
+/trim-agent-docs AGENTS.md
 ```
 
 ## In a long conversation
@@ -54,4 +55,5 @@ One example per skill. Type `/name` in Claude Code and `$name` in Codex. Everyth
 /simpler
 /decisions since the last commit --check
 /handoff the migration is half done, next session finishes the backfill
+/retro last two weeks
 ```

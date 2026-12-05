@@ -1,0 +1,5 @@
+interface:
+  display_name: "Trim Agent Docs"
+  short_description: "Cut agent docs to what measurably changes behavior"
+policy:
+  allow_implicit_invocation: false

@@ -10,26 +10,11 @@ Find the defects a careful maintainer would fix in this change, and report the o
 
 ## What to review
 
-Work out the scope with [`references/scope.md`](references/scope.md). Work out what the change is for from the PR, the commit messages, a spec or tickets under `.scratch/`, and the conversation. Read the rule files that apply.
+Work out the scope with [`references/scope.md`](references/scope.md). Work out what the change is for from the PR, the commit messages, a spec or tickets under `.scratch/`, and the conversation.
 
 ## How to review
 
-Read the change, then read around it: the whole function around each hunk, the callers, the callees, the types, and the tests. Go where your judgment says the bugs are. Places that often hide one:
-
-- Logic in the changed lines, and the known traps of the language.
-- Behavior that deleted or moved code used to enforce.
-- Callers and readers of anything the change modified.
-- Untrusted input that reaches a query, a shell, a file path, or a page.
-- New code that repeats something the codebase already has, or adds complexity it doesn't need.
-- Docs, comments, and tests the change made wrong, and rules in the rule files it breaks.
-
-For each suspected defect, work out how it happens: the input, state, or call site that triggers it, and the wrong result that follows. Then try to prove yourself wrong by reading the code again. Drop what the code refutes. Keep a defect that is real but depends on timing or config you can't settle, and say what would confirm it.
-
-By default, do this yourself in one careful pass. Go **deep** when the user says `deep`, or when the change is large or touches code where a bug is costly or silent: concurrency, auth, persistence and migrations, money, public APIs. Going deep means splitting the hunt across parallel read-only sub-agents in whatever way suits the change, then giving the findings to a fresh sub-agent that tries to disprove each one. Without a sub-agent tool, do both passes yourself.
-
-## What counts
-
-Report a finding when it meaningfully affects correctness, security, performance, or maintainability, the change introduced it or touched the function that has it, and the author would fix it if they knew. Leave out style, anything a linter or type checker already catches, problems that predate the change, and behavior the change clearly meant.
+By default, do this yourself in one careful pass. Go **deep** when the user says `deep`, or when the change is large or touches code where a bug is costly or silent: concurrency, auth, persistence and migrations, money, public APIs. Going deep means splitting the hunt across parallel read-only sub-agents in whatever way suits the change, then giving the findings to a fresh sub-agent that tries to disprove each one.
 
 ## Report
 

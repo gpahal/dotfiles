@@ -16,7 +16,3 @@ Include a "suggested skills" section in the document, naming the skills the next
 Do not duplicate content already captured in other artifacts (specs and tickets under `.scratch/<feature-slug>/`, research under `.scratch/research/`, commits, diffs). Reference them by path or URL instead.
 
 Redact any sensitive information, such as API keys, passwords, or personally identifiable information.
-
-If the user passed arguments, treat them as a description of what the next session will focus on and tailor the doc accordingly.
-
-Done when the file is saved and a fresh agent could start the next step from it without reading this conversation.

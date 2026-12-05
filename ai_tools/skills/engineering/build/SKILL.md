@@ -12,29 +12,25 @@ If the code has no tests yet, ask the user which they want: add a test setup fir
 
 ## Setup
 
-1. Read every ticket and build the **task graph**: a ticket's id is its file's `NN` prefix, and its **Blocked by** line names the ids or titles of the tickets that gate it. If a blocker matches no ticket, or the blockers form a cycle, show the user the edges at fault and ask how to fix them before changing anything. Done when every edge points at a ticket and the graph has no cycle.
-2. If the integration branch, named `<feature-slug>`, already exists, this run **resumes** an earlier one: skip to _Resuming_ below. Otherwise record the **base branch**: the branch checked out now (`git branch --show-current`). The closing review compares against it.
+1. Read every ticket and build the **task graph**: a ticket's id is its file's `NN` prefix, and its **Blocked by** line names the ids or titles of the tickets that gate it. If a blocker matches no ticket, or the blockers form a cycle, show the user the edges at fault and ask how to fix them before changing anything.
+2. If the integration branch, named `<feature-slug>`, already exists, this run **resumes** an earlier one: skip to _Resuming_ below. Otherwise record the **base branch**: the branch checked out now (`git branch --show-current`).
 3. If `git status --porcelain` shows changes outside the feature folder, ask the user whether to commit them first, so they stay out of the feature's commits.
 4. Create the **integration branch** from the base branch. Every ticket lands on it. Where it's checked out is the **feature checkout**:
-   - If the checkout is clean, or the user committed the changes, check it out here with `git switch -c <feature-slug>`. This checkout is the feature checkout.
+   - If the checkout is clean, or the user committed the changes, check it out here with `git switch -c <feature-slug>`.
    - If the user declined to commit, leave this checkout untouched. Run `git wt add <feature-slug> <base-branch>`, which creates the integration branch in a new worktree and prints its path. That worktree is the feature checkout: run every git command and build every ticket there. The spec and tickets stay in this checkout's feature folder, so refer to them, and update them, by absolute path.
 
    Then record the base branch on the integration branch, so a resumed run can find it: `git config branch.<feature-slug>.buildBase <base-branch>`.
-5. Unless the user chose to skip tests, settle the **agreed seams** for every ticket now, since implementers can't ask the user. Take each ticket's seams from the spec's Testing decisions. For tickets the spec doesn't cover, propose seams and ask the user once, in a single question covering all of them. Done when every ticket has seams the spec or the user agreed.
+5. Unless the user chose to skip tests, settle the **agreed seams** for every ticket now, since implementers can't ask the user. Take each ticket's seams from the spec's Testing decisions. For tickets the spec doesn't cover, propose seams and ask the user once, in a single question covering all of them.
 
 `git wt` puts a worktree at `~/.worktrees/<group>/<repo>/<name>`, where `<group>/<repo>` is the main checkout's path under `~/Dev`, or `_/<repo>-<hash>` for a repo anywhere else, where `<hash>` is the first 8 characters of `printf '%s' <main-checkout-path> | git hash-object --stdin`. If `git wt` isn't installed, run `git worktree add -b <name> <path> <base>` with that path instead.
 
 ### Resuming
 
-An earlier run stopped partway, so the integration branch exists and some tickets may be `in-progress` or `blocked`.
-
-1. Read the base branch from `git config branch.<feature-slug>.buildBase`. If it's unset, ask the user for it.
+1. Read the base branch from `git config branch.<feature-slug>.buildBase`.
 2. Find the feature checkout in `git worktree list`. If no checkout has `<feature-slug>` checked out, check it out as setup steps 3 and 4 do, with `git switch <feature-slug>` here, or `git wt add <feature-slug>` when the user declines to commit.
 3. Settle each `in-progress` ticket. If a commit on the integration branch names it (`git log --grep '^<NN>:' <feature-slug>`), review it as a finished ticket below. If its ticket branch `<feature-slug>-<NN>` exists, finish the ticket there as a parallel ticket. Otherwise set its Status back to `ready`.
 4. If any ticket is `blocked`, ask the user about each one now, in one question, as _Blocked tickets_ below does.
 5. Settle the agreed seams as setup step 5 does, for every ticket not yet `done`.
-
-Done when no ticket is `in-progress`. Then work the tickets as below.
 
 ## Working tickets
 
@@ -60,7 +56,7 @@ Done when every ticket is `done` on the integration branch, or `blocked` with th
 
 1. Run both reviews, one after the other, each with `<base-branch>...<feature-slug>` as its scope:
    - **The code-review skill**, for bugs. Ask it to go `deep` when the feature has more than 3 tickets, or touches code where a bug is costly or silent: concurrency and shared state, auth and permissions, persistence and migrations, money, public APIs and wire formats.
-   - **The spec-check skill**, with the spec path (plus the ticket files) as its spec source, for conformance. One invocation covers both of its reports.
+   - **The spec-check skill**, with the spec path (plus the ticket files) as its spec source, for conformance.
 
    Done when you hold the code review's findings and the `## Standards` and `## Spec` reports.
-2. Fix the findings you agree with and rerun the tests. Report the integration branch, any ticket left `blocked` with its blocker, and any finding you left, with the reason. If the feature checkout is a worktree, also report its path, and that the user's checkout was left as it was.
+2. Fix the findings you agree with and rerun the tests. Report the integration branch, any ticket left `blocked` with its blocker, and any finding you left, with the reason.

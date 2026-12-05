@@ -158,7 +158,7 @@ The `skills` step copies each into `~/.agents/skills` and links it from `~/.clau
 
 ## Ubuntu
 
-The same steps, without computer use. The `codex` step installs `bubblewrap` and, if needed, loads AppArmor's bwrap profile **(script)**; test with `codex sandbox -- /bin/true`. Codex keeps MCP OAuth tokens in `~/.codex/.credentials.json`, readable only by you, since the keyring is locked over SSH **(script)**.
+The same steps, without computer use. The `codex` step installs `bubblewrap` and, if needed, loads AppArmor's bwrap profile **(script)**; test with `codex sandbox -- /bin/true`. The `claude-code` step installs `bubblewrap` and `socat` for Claude Code's sandbox and, if the sandbox can't start, adds rules to `/etc/apparmor.d/local` that let its helper make a user namespace **(script)**. Any program in `~/.local/share/claude/versions` gets the same exception. Check with `bash setup.sh claude-code --status`. Codex keeps MCP OAuth tokens in `~/.codex/.credentials.json`, readable only by you, since the keyring is locked over SSH **(script)**.
 
 ### Notifications over SSH
 

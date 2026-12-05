@@ -7,6 +7,9 @@
 
 # shellcheck source=lib.sh
 source "$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
+# Claude Code's sandbox already works on Ubuntu; test-claude-sandbox.sh sets it up
+stub_apt_packages bubblewrap socat
+stub bwrap
 
 load_script ai_tools/claude-code/install.sh
 

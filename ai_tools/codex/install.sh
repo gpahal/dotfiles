@@ -18,6 +18,8 @@ source "$DOTFILES_DIR/ai_tools/lib/app-keys.sh"
 source "$DOTFILES_DIR/ai_tools/lib/tool-home.sh"
 # shellcheck source=../lib/dev-trust.sh
 source "$DOTFILES_DIR/ai_tools/lib/dev-trust.sh"
+# shellcheck source=../lib/bwrap.sh
+source "$DOTFILES_DIR/ai_tools/lib/bwrap.sh"
 
 # shellcheck disable=SC2034 # run_steps reads it
 STEP_NEEDS="homebrew"
@@ -26,8 +28,6 @@ CODEX_DIR="$HOME/.codex"
 CODEX_CONFIG="$CODEX_DIR/config.toml"
 CODEX_INSTRUCTIONS="$CODEX_DIR/AGENTS.md"
 CODEX_CREDENTIALS="$CODEX_DIR/.credentials.json"
-BWRAP_PROFILE=/etc/apparmor.d/bwrap-userns-restrict
-USERNS_RESTRICT_SYSCTL=/proc/sys/kernel/apparmor_restrict_unprivileged_userns
 # yq -o toml's encoder arrived in 4.52.1 and was fixed up to 4.54.1
 YQ_MIN_VERSION=4.54.1
 
@@ -330,26 +330,8 @@ secure_codex_credentials() {
     echo "  Made Codex's MCP tokens, ~/.codex/.credentials.json, readable only by you"
 }
 
-bwrap_works() {
-    bwrap --unshare-all --ro-bind / / /bin/true &>/dev/null
-}
-
-userns_restricted() {
-    [ "$(cat "$USERNS_RESTRICT_SYSCTL" 2>/dev/null)" == "1" ]
-}
-
-bwrap_profile_can_fix() {
-    if ! userns_restricted; then
-        echo "  bwrap can't create a sandbox, and AppArmor's user namespace restriction isn't the" >&2
-        echo "  cause. Check: bwrap --unshare-all --ro-bind / / /bin/true" >&2
-        return 1
-    fi
-    if [ ! -f "$BWRAP_PROFILE" ]; then
-        echo "  bwrap needs AppArmor's $BWRAP_PROFILE, which is missing. Reinstall the" >&2
-        echo "  apparmor package that provides it, restoring its deleted config files:" >&2
-        echo "  sudo apt-get install --reinstall -o Dpkg::Options::=--force-confmiss apparmor" >&2
-        return 1
-    fi
+codex_bwrap_can_fix() {
+    bwrap_profile_can_fix "bwrap can't create a sandbox" "bwrap --unshare-all --ro-bind / / /bin/true"
 }
 
 # Per https://learn.chatgpt.com/docs/sandboxing
@@ -367,7 +349,7 @@ setup_codex_sandbox() {
         echo "  Codex's sandbox already works."
         return 0
     else
-        bwrap_profile_can_fix || return 1
+        codex_bwrap_can_fix || return 1
         pending+=("Load the bwrap-userns-restrict AppArmor profile, so bwrap can create user namespaces")
     fi
 
@@ -376,7 +358,7 @@ setup_codex_sandbox() {
         apt_install_fresh bubblewrap || return 1
     fi
     if ! bwrap_works; then
-        bwrap_profile_can_fix || return 1
+        codex_bwrap_can_fix || return 1
         sudo apparmor_parser -r "$BWRAP_PROFILE" || return 1
     fi
     if ! bwrap_works; then

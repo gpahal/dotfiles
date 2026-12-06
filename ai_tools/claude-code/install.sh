@@ -2,6 +2,7 @@
 set -euo pipefail
 
 # Install Claude Code and set both accounts' settings, status line, hooks, and instructions.
+# The subagent hook starts a Fable lead's subagents on Opus, and every lead's at its own effort.
 #
 # The main account uses Claude Code's default home, ~/.claude, and the backup account ~/.claude-backup,
 # which gets the same settings and instructions. Each also trusts ~/Dev and its git repos
@@ -29,7 +30,7 @@ STEP_NEEDS="homebrew"
 CLAUDE_CODE_HOME="$HOME/.claude"
 CLAUDE_CODE_BACKUP_HOME="$HOME/.claude-backup"
 # The account's settings and instructions, which claude_code_in_backup switches. Both accounts'
-# settings name the status line and hook in ~/.claude.
+# settings name the status line and hooks in ~/.claude.
 CLAUDE_CODE_NAME="Claude Code"
 CLAUDE_CODE_SETTINGS="$CLAUDE_CODE_HOME/settings.json"
 CLAUDE_CODE_INSTRUCTIONS="$CLAUDE_CODE_HOME/CLAUDE.md"
@@ -38,6 +39,7 @@ CLAUDE_CODE_INSTRUCTIONS="$CLAUDE_CODE_HOME/CLAUDE.md"
 CLAUDE_CODE_STATE="$HOME/.claude.json"
 CLAUDE_CODE_STATUSLINE="$CLAUDE_CODE_HOME/statusline.sh"
 CLAUDE_CODE_WORKTREE_HOOK="$CLAUDE_CODE_HOME/hooks/worktree-hook.sh"
+CLAUDE_CODE_SUBAGENT_HOOK="$CLAUDE_CODE_HOME/hooks/subagent-hook.sh"
 CLAUDE_CODE_USE="$HOME/.local/bin/claude-use"
 # Registered without git wt, every `claude -w` and isolated subagent would fail.
 CLAUDE_CODE_NO_GIT_WT="git wt isn't installed, so the step didn't register the worktree hook. Run bash setup.sh git, then re-run this step."
@@ -126,6 +128,8 @@ claude_code_have_git_wt() {
 
 # shellcheck disable=SC2088 # Claude Code expands the ~
 CLAUDE_CODE_WORKTREE_HOOK_COMMAND="~/.claude/hooks/worktree-hook.sh"
+# shellcheck disable=SC2088 # Claude Code expands the ~
+CLAUDE_CODE_SUBAGENT_HOOK_COMMAND="~/.claude/hooks/subagent-hook.sh"
 
 # Print "<event> already runs <command>" per foreign WorktreeCreate/WorktreeRemove hook. Claude
 # Code runs them all and each create hook makes its own worktree, so ours must then be removed.
@@ -320,9 +324,10 @@ claude_code_status_sandbox() {
     fi
 }
 
-# Usage: claude_code_settings [<register the worktree hook: true|false>]
+# Usage: claude_code_settings [<register the worktree hook: true|false> [<register the subagent
+# hook: true|false>]]
 claude_code_settings() {
-    local register_hook="${1:-true}"
+    local register_hook="${1:-true}" register_subagent_hook="${2:-true}"
     # remoteControlAtStartup off: a connected session takes prompts from claude.ai and the phone.
     # Surveys off: they can attach the transcript. Telemetry stays on: DO_NOT_TRACK and
     # DISABLE_TELEMETRY also stop feature flags (/advisor, skill sync), and
@@ -336,14 +341,17 @@ claude_code_settings() {
     done
     # shellcheck disable=SC2016 # jq variables, not shell ones
     local settings='
-        # Resets the timeout, since a hand-edited short one would kill the hook mid-fetch
-        def add_hook($command; $timeout):
+        # Resets the timeout, since a hand-edited short one would kill the hook mid-fetch. A new
+        # group gets the matcher, unless it is null.
+        def add_hook($command; $timeout; $matcher):
             (. // []) as $groups
             | if any($groups[].hooks[]?; .command == $command) then
                 $groups | map(if (.hooks | type) == "array" then
                         .hooks |= map(if .command == $command then .type = "command" | .timeout = $timeout else . end)
                     else . end)
-              else $groups + [{"hooks": [{"type": "command", "command": $command, "timeout": $timeout}]}] end;
+              else $groups + [(if $matcher == null then {} else {"matcher": $matcher} end)
+                  + {"hooks": [{"type": "command", "command": $command, "timeout": $timeout}]}] end;
+        def add_hook($command; $timeout): add_hook($command; $timeout; null);
         def remove_hook($event; $command):
             if (.hooks | type) == "object" and (.hooks[$event] | type) == "array" then
                 .hooks[$event] |= map(if (.hooks | type) == "array" then
@@ -381,24 +389,33 @@ claude_code_settings() {
             | .hooks.WorktreeRemove |= add_hook("'"$hook"'"; 120)
             | .hooks.SessionEnd |= add_hook("'"$hook"'"; 30)'
     fi
+    hook="$CLAUDE_CODE_SUBAGENT_HOOK_COMMAND"
+    if "$register_subagent_hook"; then
+        settings+='| .hooks.PreToolUse |= add_hook("'"$hook"'"; 10; "Agent")
+            | .hooks.PostModelSwitch |= add_hook("'"$hook"'"; 10)'
+    else
+        settings+='| remove_hook("PreToolUse"; "'"$hook"'")
+            | remove_hook("PostModelSwitch"; "'"$hook"'")'
+    fi
     printf '%s\n' "$settings"
 }
 
-# Usage: configure_claude_code [<register the worktree hook: true|false>]
+# Usage: configure_claude_code [<register the worktree hook: true|false> [<register the subagent
+# hook: true|false>]]
 configure_claude_code() {
     echo "Configuring $CLAUDE_CODE_NAME..."
     local settings
     claude_code_choose_custom_values
-    settings="$(claude_code_settings "${1:-true}")"
+    settings="$(claude_code_settings "${1:-true}" "${2:-true}")"
     if json_applied "$CLAUDE_CODE_SETTINGS" "$settings"; then
         echo "  Push notifications, Remote Control off, auto mode, no auto memory, transcript retention,"
-        echo "  model, TUI, worktree, status line, and data-sharing settings are already set"
+        echo "  model, TUI, worktree, subagent, status line, and data-sharing settings are already set"
         return 0
     fi
     json_merge "$CLAUDE_CODE_SETTINGS" "$settings" || return 1
     echo "  Turned on push notifications and auto mode by default, turned off Remote Control at startup"
-    echo "  and auto memory, kept transcripts 90 days, set the model, TUI, worktree, and status line settings,"
-    echo "  and opted out of error reports, surveys, and feedback"
+    echo "  and auto memory, kept transcripts 90 days, set the model, TUI, worktree, subagent, and status"
+    echo "  line settings, and opted out of error reports, surveys, and feedback"
 }
 
 # Prints the jq filter trusting each of dev_trust_dirs, or nothing without ~/Dev
@@ -458,6 +475,7 @@ script_files() {
     local status=0
     "$1" "$DOTFILES_DIR/ai_tools/claude-code/statusline.sh" "$CLAUDE_CODE_STATUSLINE" || status=1
     "$1" "$DOTFILES_DIR/ai_tools/claude-code/worktree-hook.sh" "$CLAUDE_CODE_WORKTREE_HOOK" || status=1
+    "$1" "$DOTFILES_DIR/ai_tools/claude-code/subagent-hook.sh" "$CLAUDE_CODE_SUBAGENT_HOOK" || status=1
     "$1" "$DOTFILES_DIR/ai_tools/claude-code/claude-use.sh" "$CLAUDE_CODE_USE" || status=1
     return "$status"
 }
@@ -467,7 +485,7 @@ user_instructions_files() {
 }
 
 install_scripts() {
-    echo "  Status line script, worktree hook, and claude-use:"
+    echo "  Status line script, worktree and subagent hooks, and claude-use:"
     script_files copy_file
 }
 
@@ -531,11 +549,13 @@ apply() {
     local status=0
     install_claude_code || status=1
     install_scripts || status=1
-    # Register the hook only if its copy is executable; otherwise worktree creation would fail.
-    local register_hook=true
+    # Register each hook only if its copy is executable; otherwise worktree creation, or every
+    # Agent call, would fail.
+    local register_hook=true register_subagent_hook=true
     [ -x "$CLAUDE_CODE_WORKTREE_HOOK" ] || register_hook=false
-    claude_code_apply_account "$register_hook" || status=1
-    claude_code_in_backup claude_code_apply_account "$register_hook" || status=1
+    [ -x "$CLAUDE_CODE_SUBAGENT_HOOK" ] || register_subagent_hook=false
+    claude_code_apply_account "$register_hook" "$register_subagent_hook" || status=1
+    claude_code_in_backup claude_code_apply_account "$register_hook" "$register_subagent_hook" || status=1
     if is_ubuntu; then
         setup_claude_code_sandbox || status=1
     fi
@@ -546,11 +566,12 @@ apply() {
     return "$status"
 }
 
-# claude_code_apply_account <register the worktree hook: true|false>: one account's settings,
-# trusted folders, and instructions. Fails when another worktree hook kept ours out.
+# claude_code_apply_account <register the worktree hook: true|false> <register the subagent hook:
+# true|false>: one account's settings, trusted folders, and instructions. Fails when another
+# worktree hook kept ours out.
 claude_code_apply_account() {
     local status=0 others line
-    configure_claude_code "$1" || status=1
+    configure_claude_code "$1" "$2" || status=1
     claude_code_trust_dev || status=1
     echo "  User-level instructions:"
     user_instructions_files copy_file || status=1

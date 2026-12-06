@@ -254,4 +254,24 @@ assert_contains "$RUN_OUTPUT" "ok         Settings in ~/.codex/config.toml"
 mkdir -p "$HOME/Dev/new/.git"
 run status
 assert_contains "$RUN_OUTPUT" "missing    Settings in ~/.codex/config.toml"
+
+# The subagent hook joins hooks.json once its copy is executable, beside your hooks, and its entry
+# is never edited after, as Codex's trust covers the entry
+hooks="$HOME/.codex/hooks.json"
+echo '{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "mine.sh"}]}]}}' > "$hooks"
+assert_exit 1 register_codex_hook
+assert_contains "$RUN_OUTPUT" "isn't executable"
+run status
+assert_contains "$RUN_OUTPUT" "missing    Subagent hook in ~/.codex/hooks.json"
+hook_files copy_file > /dev/null
+assert_exit 0 register_codex_hook
+assert_eq '["Bash","spawn_agent$"] ["mine.sh","~/.codex/hooks/subagent-hook.sh"]' \
+    "$(jq -r '[.hooks.PreToolUse[].matcher], [.hooks.PreToolUse[].hooks[].command] | tojson' "$hooks" | paste -sd' ' -)" \
+    "PreToolUse hooks after the step"
+jq_edit "$hooks" '.hooks.PreToolUse[1].hooks[0].timeout = 30'
+assert_exit 0 register_codex_hook
+assert_contains "$RUN_OUTPUT" "already in"
+assert_eq 30 "$(jq '.hooks.PreToolUse[1].hooks[0].timeout' "$hooks")" "the timeout you set"
+run status
+assert_contains "$RUN_OUTPUT" "ok         Subagent hook in ~/.codex/hooks.json"
 test_done

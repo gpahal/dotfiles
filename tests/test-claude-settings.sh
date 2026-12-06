@@ -88,7 +88,8 @@ for event in WorktreeCreate WorktreeRemove; do
     jq -n --arg e "$event" '{hooks: {($e): [{hooks: [{type: "command", command: "my-hook.sh"}]}]}}' > "$settings"
     assert_exit 1 main
     assert_contains "$RUN_OUTPUT" "$event already runs my-hook.sh"
-    assert_eq '["my-hook.sh"]' "$(jq -c '[.hooks[][].hooks[].command]' "$settings")" "hooks with another $event hook"
+    assert_eq '["my-hook.sh"]' "$(jq -c '[.hooks | (.WorktreeCreate, .WorktreeRemove, .SessionEnd) // [] | .[].hooks[].command]' "$settings")" \
+        "worktree hooks with another $event hook"
     assert_eq opus "$(jq -r '.model' "$settings")" "the model with another $event hook"
     run status
     assert_contains "$RUN_OUTPUT" "missing    Worktree hook: $event already runs my-hook.sh"
@@ -106,7 +107,7 @@ jq -n '{hooks: {
 assert_exit 1 main
 assert_contains "$RUN_OUTPUT" "WorktreeCreate already runs my-hook.sh"
 assert_eq '{"WorktreeCreate":[{"hooks":[{"type":"command","command":"my-hook.sh"}]}],"Stop":[{"hooks":[{"type":"command","command":"~/.claude/hooks/worktree-hook.sh"}]}]}' \
-    "$(jq -c '.hooks' "$settings")" "hooks after removing ours beside another WorktreeCreate hook"
+    "$(jq -c '.hooks | del(.PreToolUse, .PostModelSwitch)' "$settings")" "hooks after removing ours beside another WorktreeCreate hook"
 json_applied "$settings" "$(claude_code_settings)" || fail "settings not applied after removing our worktree hook"
 run status
 assert_contains "$RUN_OUTPUT" "missing    Worktree hook: WorktreeCreate already runs my-hook.sh, so ours isn't registered"
@@ -149,41 +150,48 @@ ln -sf "$REPO_DIR/git/bin/git-wt" "$HOME/.local/bin/git-wt"
 echo '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "other"}]}]}}' > "$settings"
 json_merge "$settings" "$(claude_code_settings)" > /dev/null
 json_merge "$settings" "$(claude_code_settings)" > /dev/null
-assert_eq '{"SessionEnd":1,"Stop":1,"WorktreeCreate":1,"WorktreeRemove":1}' \
+assert_eq '{"PostModelSwitch":1,"PreToolUse":1,"SessionEnd":1,"Stop":1,"WorktreeCreate":1,"WorktreeRemove":1}' \
     "$(jq -cS '.hooks | map_values([.[].hooks[]] | length)' "$settings")" "hooks per event"
 assert_eq '["other"]' "$(jq -c '[.hooks.Stop[].hooks[].command]' "$settings")" "Stop hooks"
 json_applied "$settings" "$(claude_code_settings)" || fail "settings not applied after json_merge"
 
-# A non-executable hook copy would make Claude Code fail to create worktrees
+# A hook copy that isn't executable would make Claude Code fail to create worktrees, or every Agent
+# call, so neither hook stays registered
 failures="$TEST_FAILURES"
 (
     replace_fn install_claude_code
     # shellcheck disable=SC2016 # expanded when it runs
     replace_fn install_scripts '
         mkdir -p "$(dirname "$CLAUDE_CODE_WORKTREE_HOOK")" && : > "$CLAUDE_CODE_WORKTREE_HOOK"
-        chmod 644 "$CLAUDE_CODE_WORKTREE_HOOK"
+        : > "$CLAUDE_CODE_SUBAGENT_HOOK"
+        chmod 644 "$CLAUDE_CODE_WORKTREE_HOOK" "$CLAUDE_CODE_SUBAGENT_HOOK"
         return 1'
     assert_exit 1 main
     assert_eq "null null null" \
         "$(jq -r '"\(.hooks.WorktreeCreate) \(.hooks.WorktreeRemove) \(.hooks.SessionEnd)"' "$settings")" \
         "worktree hooks with a hook copy that isn't executable"
+    assert_eq "null null" "$(jq -r '"\(.hooks.PreToolUse) \(.hooks.PostModelSwitch)"' "$settings")" \
+        "subagent hooks without an executable copy"
     assert_eq '["other"]' "$(jq -c '[.hooks.Stop[].hooks[].command]' "$settings")" "Stop hooks"
     [ "$TEST_FAILURES" -eq "$failures" ]
-) || fail "removing the worktree hook's registration"
-rm -f "$CLAUDE_CODE_WORKTREE_HOOK"
+) || fail "removing the hooks' registration"
+rm -f "$CLAUDE_CODE_WORKTREE_HOOK" "$CLAUDE_CODE_SUBAGENT_HOOK"
 
 replace_fn install_claude_code
 echo '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "other"}]}]}}' > "$settings"
 assert_exit 0 main
-assert_eq '["SessionEnd","Stop","WorktreeCreate","WorktreeRemove"]' "$(jq -c '.hooks | keys' "$settings")" \
+assert_eq '["PostModelSwitch","PreToolUse","SessionEnd","Stop","WorktreeCreate","WorktreeRemove"]' "$(jq -c '.hooks | keys' "$settings")" \
     "hooks registered with git wt"
 rm "$HOME/.local/bin/git-wt"
 assert_exit 1 main
 assert_contains "$RUN_OUTPUT" "bash setup.sh git"
-assert_eq '["Stop"]' "$(jq -c '.hooks | keys' "$settings")" "hooks left after git wt went"
+assert_eq '["PostModelSwitch","PreToolUse","Stop"]' "$(jq -c '.hooks | keys' "$settings")" "hooks left after git wt went"
 echo '{}' > "$settings"
 assert_exit 1 main
-assert_eq "null" "$(jq -c '.hooks' "$settings")" "hooks registered without git wt"
+assert_eq '["PostModelSwitch","PreToolUse"]' "$(jq -c '.hooks | keys' "$settings")" "hooks registered without git wt"
+# The subagent hook sees only Agent calls
+assert_eq '[{"matcher":"Agent","hooks":[{"type":"command","command":"~/.claude/hooks/subagent-hook.sh","timeout":10}]}]' \
+    "$(jq -c '.hooks.PreToolUse' "$settings")" "the subagent hook's registration"
 assert_eq "opus" "$(jq -r '.model' "$settings")" "model set without git wt"
 [ -x "$CLAUDE_CODE_WORKTREE_HOOK" ] || fail "the hook script wasn't copied without git wt"
 run main --status

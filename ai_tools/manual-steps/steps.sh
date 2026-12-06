@@ -28,6 +28,9 @@ MD
         --check codex_signed_in "Signed in to Codex" <<'MD'
 Run `codex login`.
 MD
+    manual_step macos codex-hook --check codex_hook_trusted "Codex's subagent hook trusted" <<'MD'
+**Codex subagent hook.** In Codex, run `/hooks` and trust the `PreToolUse` hook `~/.codex/hooks/subagent-hook.sh`. See [Settings](#settings-1).
+MD
     manual_step macos notifications <<'MD'
 **Notifications.** In **System Settings → Notifications**, allow notifications with the **Persistent** style for:
 MD
@@ -68,6 +71,9 @@ MD
 MD
     manual_step ubuntu codex-login --elsewhere --check codex_signed_in "Signed in to Codex" <<'MD'
 **Codex.** Turn on device code login in ChatGPT's **Settings → Security**, then `codex login --device-auth`.
+MD
+    manual_step ubuntu codex-hook --check codex_hook_trusted "Codex's subagent hook trusted" <<'MD'
+**Codex subagent hook.** In Codex, run `/hooks` and trust the `PreToolUse` hook `~/.codex/hooks/subagent-hook.sh`. See [Settings](#settings-1).
 MD
     manual_step ubuntu claude-in-chrome \
         --check claude_in_chrome "Claude in Chrome's extension installed, and claude --chrome run" <<'MD'

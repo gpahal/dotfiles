@@ -137,6 +137,23 @@ expect 1 tailscale_https_on
 echo '{"BackendState":"Running","CertDomains":["desktop.example.ts.net"]}' > "$SANDBOX/ts.json"
 expect 0 tailscale_https_on
 
+# Codex's trust in the subagent hook, which /hooks records in config.toml under the hook's position
+if command -v yq &> /dev/null; then
+    expect 2 codex_hook_trusted
+    assert_contains "$MANUAL_DETAIL" "run bash setup.sh codex"
+    mkdir -p "$HOME/.codex"
+    jq -n '{hooks: {PreToolUse: [{matcher: "Bash", hooks: [{type: "command", command: "mine.sh"}]},
+        {matcher: "spawn_agent$", hooks: [{type: "command", command: "~/.codex/hooks/subagent-hook.sh"}]}]}}' \
+        > "$HOME/.codex/hooks.json"
+    expect 1 codex_hook_trusted
+    printf '[hooks.state."%s"]\ntrusted_hash = "sha256:a"\n' "$HOME/.codex/hooks.json:pre_tool_use:0:0" \
+        > "$HOME/.codex/config.toml"
+    expect 1 codex_hook_trusted
+    printf '[hooks.state."%s"]\ntrusted_hash = "sha256:a"\n' "$HOME/.codex/hooks.json:pre_tool_use:1:0" \
+        > "$HOME/.codex/config.toml"
+    expect 0 codex_hook_trusted
+fi
+
 # On Ubuntu, nothing opens
 rm -f "$HOME/.local/bin/t3"
 for cmd in dpkg-query bwrap; do

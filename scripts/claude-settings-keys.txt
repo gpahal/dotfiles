@@ -12,6 +12,8 @@ env.DISABLE_ERROR_REPORTING
 env.DISABLE_FEEDBACK_COMMAND
 feedbackDrafts
 hooks
+hooks.PostModelSwitch
+hooks.PreToolUse
 hooks.SessionEnd
 hooks.WorktreeCreate
 hooks.WorktreeRemove

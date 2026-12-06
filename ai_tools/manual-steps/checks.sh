@@ -45,6 +45,25 @@ codex_signed_in() {
     [ -n "$codex" ] && [ -x "$codex" ] && "$codex" login status &>/dev/null
 }
 
+# Codex keeps a hook's trust in config.toml under hooks.state."<hooks.json path>:pre_tool_use:<group
+# index>:<handler index>". A trusted_hash there that an edit to the entry outdated still counts, as
+# the codex step never edits the entry.
+# shellcheck disable=SC2088 # the paths as shown
+codex_hook_trusted() {
+    local hooks="$HOME/.codex/hooks.json" config="$HOME/.codex/config.toml" key state
+    command -v jq &>/dev/null || manual_unknown "jq isn't installed" || return
+    command -v yq &>/dev/null || manual_unknown "yq isn't installed" || return
+    [ -f "$hooks" ] || manual_unknown "~/.codex/hooks.json doesn't exist; run bash setup.sh codex" || return
+    key="$(jq -r '[(.hooks.PreToolUse // []) | to_entries[] | .key as $group | (.value.hooks // []) | to_entries[]
+        | select(.value.command == "~/.codex/hooks/subagent-hook.sh") | "\($group):\(.key)"] | first // empty' \
+        "$hooks" 2>/dev/null)" || manual_unknown "couldn't read ~/.codex/hooks.json" || return
+    [ -n "$key" ] || manual_unknown "the hook isn't in ~/.codex/hooks.json; run bash setup.sh codex" || return
+    [ -f "$config" ] || return 1
+    state="$(yq -p toml -o json -I=0 '.hooks.state // {}' "$config" 2>/dev/null)" ||
+        manual_unknown "couldn't read ~/.codex/config.toml" || return
+    jq -e --arg key "$hooks:pre_tool_use:$key" '.[$key].trusted_hash != null' <<< "$state" &>/dev/null
+}
+
 # Your unarchived repositories, a page at a time
 # shellcheck disable=SC2016 # GraphQL variables
 GITHUB_REPOS_QUERY='query($endCursor: String) { viewer { repositories(first: 100, after: $endCursor, ownerAffiliations: OWNER, isArchived: false) { nodes { nameWithOwner squashMergeAllowed } pageInfo { hasNextPage endCursor } } } }'

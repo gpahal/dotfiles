@@ -1,8 +1,10 @@
 #!/bin/bash
 set -euo pipefail
 
-# Install the Codex CLI, and set Codex's config and instructions.
-# The config includes the ChatGPT app's [desktop] settings.
+# Install the Codex CLI, and set Codex's config, instructions, and subagent hook.
+# The config includes the ChatGPT app's [desktop] settings. The hook starts an Astra lead's subagents
+# on Sol, and runs once you trust it in Codex's /hooks, a manual step: Codex keys that trust to the
+# hook's entry in hooks.json, so the step adds the entry once and never edits it.
 # Installs a cask, and on Ubuntu installs apt packages and loads AppArmor's bwrap profile, whatever
 # HOME is; test in a macOS VM or spare Mac, and an Ubuntu VM.
 
@@ -28,6 +30,11 @@ CODEX_DIR="$HOME/.codex"
 CODEX_CONFIG="$CODEX_DIR/config.toml"
 CODEX_INSTRUCTIONS="$CODEX_DIR/AGENTS.md"
 CODEX_CREDENTIALS="$CODEX_DIR/.credentials.json"
+CODEX_HOOKS="$CODEX_DIR/hooks.json"
+CODEX_SUBAGENT_HOOK="$CODEX_DIR/hooks/subagent-hook.sh"
+# Codex runs it in a login shell, which expands the ~
+# shellcheck disable=SC2088
+CODEX_SUBAGENT_HOOK_COMMAND="~/.codex/hooks/subagent-hook.sh"
 # yq -o toml's encoder arrived in 4.52.1 and was fixed up to 4.54.1
 YQ_MIN_VERSION=4.54.1
 
@@ -282,6 +289,37 @@ user_instructions_files() {
     "$1" "$DOTFILES_DIR/ai_tools/user-instructions.md" "$CODEX_INSTRUCTIONS"
 }
 
+hook_files() {
+    "$1" "$DOTFILES_DIR/ai_tools/codex/subagent-hook.sh" "$CODEX_SUBAGENT_HOOK"
+}
+
+# The jq filter adding the subagent hook to hooks.json unless some PreToolUse group runs it. Under
+# multi-agent v2 the tool is collaborationspawn_agent, and a matcher of only word characters must
+# match the whole name, so the matcher is a regex.
+codex_hooks_filter() {
+    # shellcheck disable=SC2016 # jq variables, not shell ones
+    printf '%s\n' '(.hooks.PreToolUse // []) as $groups
+        | if any($groups[]?.hooks[]?; .command == "'"$CODEX_SUBAGENT_HOOK_COMMAND"'") then .
+          else .hooks.PreToolUse = $groups + [{"matcher": "spawn_agent$",
+              "hooks": [{"type": "command", "command": "'"$CODEX_SUBAGENT_HOOK_COMMAND"'", "timeout": 10}]}] end'
+}
+
+# Registered only once its copy is executable, as Codex would otherwise fail every spawn's hook
+register_codex_hook() {
+    local shown
+    shown="$(shown_path "$CODEX_HOOKS")"
+    if [ ! -x "$CODEX_SUBAGENT_HOOK" ]; then
+        echo "  The subagent hook isn't executable at $(shown_path "$CODEX_SUBAGENT_HOOK"), so it isn't in $shown." >&2
+        return 1
+    fi
+    if json_applied "$CODEX_HOOKS" "$(codex_hooks_filter)"; then
+        echo "  The subagent hook is already in $shown"
+        return 0
+    fi
+    json_merge "$CODEX_HOOKS" "$(codex_hooks_filter)" || return 1
+    echo "  Added the subagent hook to $shown; trust it in Codex's /hooks"
+}
+
 install_codex_cli() {
     install_cask codex "$(codex_cask_path)"
 }
@@ -392,6 +430,10 @@ status() {
             fi
         fi
         user_instructions_files status_file
+        hook_files status_file
+        if status_require_cmd jq "Subagent hook in ~/.codex/hooks.json"; then
+            status_check "Subagent hook in ~/.codex/hooks.json" json_applied "$CODEX_HOOKS" "$(codex_hooks_filter)"
+        fi
         codex_items
         items_status codex_credentials_private
     fi
@@ -417,6 +459,9 @@ apply() {
     configure_codex || result=1
     echo "  User-level instructions:"
     user_instructions_files copy_file || result=1
+    echo "  Subagent hook:"
+    hook_files copy_file || result=1
+    register_codex_hook || result=1
     if is_ubuntu; then
         codex_items
         items_apply codex_credentials_private || result=1

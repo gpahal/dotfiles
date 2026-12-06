@@ -389,15 +389,16 @@ osascript -e 'do shell script "rm /etc/pam.d/sudo_local" with administrator priv
     - Run `claude-main auth login`, then `claude-backup auth login`, signing in with the backup account. `claude-use` picks the one that `claude` and new T3 Code threads use; see [Two accounts](./ai_tools/README.md#two-accounts).
     - Sign in to the Claude app, and open T3 Code once.
     - Run `codex login`.
-35. **Notifications.** In **System Settings → Notifications**, allow notifications with the **Persistent** style for:
+35. **Codex subagent hook.** In Codex, run `/hooks` and trust the `PreToolUse` hook `~/.codex/hooks/subagent-hook.sh`. See [Settings](./ai_tools/README.md#settings-1).
+36. **Notifications.** In **System Settings → Notifications**, allow notifications with the **Persistent** style for:
     - Claude and T3 Code. `manual-steps` opens the ones it can tell aren't set.
     - Any terminal other than Ghostty.
-36. **Claude in Chrome.** See [Browser (Claude in Chrome)](./ai_tools/README.md#browser-claude-in-chrome).
-37. **Claude Code computer use.** Per project, see [Computer use](./ai_tools/README.md#computer-use).
-38. **T3 Code phone app.** See [Mobile](./ai_tools/README.md#mobile).
-39. **Claude phone app.** Install it, sign in, and allow notifications.
-40. **Training opt-outs.** See [Privacy](./ai_tools/README.md#privacy).
-41. **GitHub repositories.** Enable **Allow squash merging** in each, and **Allow auto-merge** if you use it.
+37. **Claude in Chrome.** See [Browser (Claude in Chrome)](./ai_tools/README.md#browser-claude-in-chrome).
+38. **Claude Code computer use.** Per project, see [Computer use](./ai_tools/README.md#computer-use).
+39. **T3 Code phone app.** See [Mobile](./ai_tools/README.md#mobile).
+40. **Claude phone app.** Install it, sign in, and allow notifications.
+41. **Training opt-outs.** See [Privacy](./ai_tools/README.md#privacy).
+42. **GitHub repositories.** Enable **Allow squash merging** in each, and **Allow auto-merge** if you use it.
 
 ### Ubuntu
 
@@ -445,14 +446,15 @@ Once:
 22. **Sudo work.** If setup ran without a terminal, run `bash setup.sh claude-desktop codex t3-code` from one.
 23. **Claude Code.** `claude-main auth login`, then `claude-backup auth login`, signing in with the backup account.
 24. **Codex.** Turn on device code login in ChatGPT's **Settings → Security**, then `codex login --device-auth`.
-25. **Claude in Chrome.** At the desktop, see [Browser (Claude in Chrome)](./ai_tools/README.md#browser-claude-in-chrome).
-26. **T3 Code.** Connect to the [service](./ai_tools/README.md#t3-code-on-ubuntu):
+25. **Codex subagent hook.** In Codex, run `/hooks` and trust the `PreToolUse` hook `~/.codex/hooks/subagent-hook.sh`. See [Settings](./ai_tools/README.md#settings-1).
+26. **Claude in Chrome.** At the desktop, see [Browser (Claude in Chrome)](./ai_tools/README.md#browser-claude-in-chrome).
+27. **T3 Code.** Connect to the [service](./ai_tools/README.md#t3-code-on-ubuntu):
     - `t3 connect --headless` (open the link on the laptop), `t3 connect publish`, then `t3 service restart`.
     - On the phone, steps 3 to 5 of [Mobile](./ai_tools/README.md#mobile).
     - Run `t3 pair --tailscale` and paste the link in T3 Code on the laptop (**Settings → Connections → Add environment**). Don't use T3 Code's SSH connection type, which can start a second server.
     - After an agent first opens T3 Code's browser, re-run `bash setup.sh t3-code`. If it says the browser needs root, check `~/.local/bin/t3` is yours, then `sudo ~/.local/bin/t3 browser setup`.
     - At the desktop, run `t3 pair` and paste the link in the T3 Code app (**Settings → Connections → Add environment**).
-27. **Claude app.** At the desktop, open Claude and sign in.
+28. **Claude app.** At the desktop, open Claude and sign in.
 
 When needed:
 

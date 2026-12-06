@@ -61,6 +61,7 @@ Desktop notifications work in Ghostty, iTerm2, and kitty, inside tmux too. Elsew
 - **Trusted folders (script).** `~/Dev` and each git repo in it, as `~/Dev/<repo>` or `~/Dev/<group>/<repo>`, in both accounts, so Claude Code doesn't ask to trust them. Trusting a folder doesn't cover the repos inside it, so after you clone one, re-run `bash setup.sh claude-code codex`. Until then, `--status` shows it missing.
 - **Interface (script).** Fullscreen TUI, normal key bindings.
 - **Status line (script).** [`claude-code/statusline.sh`](./claude-code/statusline.sh): `Opus 5.5 · medium · ctx 43% · 5h 24% · main`.
+- **Subagents (script).** [`claude-code/subagent-hook.sh`](./claude-code/subagent-hook.sh) starts a Fable session's subagents on Opus. Under any other model they run on that model. Either way they run at the session's effort, not Claude Code's `medium`, unless the agent names a model or effort. Forks keep the session's model and effort. Auto mode still checks what these subagents do, but not their start.
 - **Worktrees (script).** [`claude-code/worktree-hook.sh`](./claude-code/worktree-hook.sh) puts `--worktree`, subagent, and background session worktrees under `~/.worktrees` with [`git wt`](../README.md#git), and removes clean, merged subagent worktrees when a session ends, but not on `/clear`. It copies the ignored paths `.worktreeinclude` lists; name an ignored directory, not a file inside one.
 
 ### Two accounts
@@ -102,6 +103,8 @@ In `~/.codex/config.toml` **(script)**:
 - **Rewrite.** Needs yq 4.54.1 or later. The step leaves the file alone if yq would change another value or drop a full-line comment.
 
 On macOS the file also gets the ChatGPT app's `[desktop]` settings **(script)**.
+
+**Subagents (script).** [`codex/subagent-hook.sh`](./codex/subagent-hook.sh), added to `~/.codex/hooks.json`, starts an Astra session's subagents on Sol at the session's effort, unless the agent names a model. Under any other model they keep that model. Codex runs it only after you trust it in `/hooks` (see [Manual steps](#manual-steps)).
 
 ## T3 Code
 
@@ -184,15 +187,16 @@ One T3 Code server runs as a service, so the laptop and phone share it. Never st
    - Run `claude-main auth login`, then `claude-backup auth login`, signing in with the backup account. `claude-use` picks the one that `claude` and new T3 Code threads use; see [Two accounts](#two-accounts).
    - Sign in to the Claude app, and open T3 Code once.
    - Run `codex login`.
-2. **Notifications.** In **System Settings → Notifications**, allow notifications with the **Persistent** style for:
+2. **Codex subagent hook.** In Codex, run `/hooks` and trust the `PreToolUse` hook `~/.codex/hooks/subagent-hook.sh`. See [Settings](#settings-1).
+3. **Notifications.** In **System Settings → Notifications**, allow notifications with the **Persistent** style for:
    - Claude and T3 Code. `manual-steps` opens the ones it can tell aren't set.
    - Any terminal other than Ghostty.
-3. **Claude in Chrome.** See [Browser (Claude in Chrome)](#browser-claude-in-chrome).
-4. **Claude Code computer use.** Per project, see [Computer use](#computer-use).
-5. **T3 Code phone app.** See [Mobile](#mobile).
-6. **Claude phone app.** Install it, sign in, and allow notifications.
-7. **Training opt-outs.** See [Privacy](#privacy).
-8. **GitHub repositories.** Enable **Allow squash merging** in each, and **Allow auto-merge** if you use it.
+4. **Claude in Chrome.** See [Browser (Claude in Chrome)](#browser-claude-in-chrome).
+5. **Claude Code computer use.** Per project, see [Computer use](#computer-use).
+6. **T3 Code phone app.** See [Mobile](#mobile).
+7. **Claude phone app.** Install it, sign in, and allow notifications.
+8. **Training opt-outs.** See [Privacy](#privacy).
+9. **GitHub repositories.** Enable **Allow squash merging** in each, and **Allow auto-merge** if you use it.
 
 ### Ubuntu
 
@@ -201,15 +205,16 @@ Over SSH, logins print a link to open on the laptop.
 1. **Sudo work.** If setup ran without a terminal, run `bash setup.sh claude-desktop codex t3-code` from one.
 2. **Claude Code.** `claude-main auth login`, then `claude-backup auth login`, signing in with the backup account.
 3. **Codex.** Turn on device code login in ChatGPT's **Settings → Security**, then `codex login --device-auth`.
-4. **Claude in Chrome.** At the desktop, see [Browser (Claude in Chrome)](#browser-claude-in-chrome).
-5. **T3 Code.** Connect to the [service](#t3-code-on-ubuntu):
+4. **Codex subagent hook.** In Codex, run `/hooks` and trust the `PreToolUse` hook `~/.codex/hooks/subagent-hook.sh`. See [Settings](#settings-1).
+5. **Claude in Chrome.** At the desktop, see [Browser (Claude in Chrome)](#browser-claude-in-chrome).
+6. **T3 Code.** Connect to the [service](#t3-code-on-ubuntu):
    - `t3 connect --headless` (open the link on the laptop), `t3 connect publish`, then `t3 service restart`.
    - On the phone, steps 3 to 5 of [Mobile](#mobile).
    - In the Tailscale admin console, turn on **HTTPS Certificates** under **DNS**.
    - Run `t3 pair --tailscale` and paste the link in T3 Code on the laptop (**Settings → Connections → Add environment**). Don't use T3 Code's SSH connection type, which can start a second server.
    - After an agent first opens T3 Code's browser, re-run `bash setup.sh t3-code`. If it says the browser needs root, check `~/.local/bin/t3` is yours, then `sudo ~/.local/bin/t3 browser setup`.
    - At the desktop, run `t3 pair` and paste the link in the T3 Code app (**Settings → Connections → Add environment**).
-6. **Claude app.** At the desktop, open Claude and sign in.
+7. **Claude app.** At the desktop, open Claude and sign in.
 
 ## Check it works
 

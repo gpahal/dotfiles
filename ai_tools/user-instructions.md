@@ -6,7 +6,7 @@
 - Keep the targeted run and the full run one command each. When you add or change tests or their commands, make one command run a single test file and one run every check, write each test to pass when run alone, and keep both commands in the repo's `AGENTS.md` or `CLAUDE.md` when it has one.
 - Ask before adding a dependency, installing a tool, or reading or editing a `.env` file.
 - Commit, push, open a pull request, or merge only when asked.
-- Start subagents on your own model and effort. As Fable, start them on Opus, and as Astra, on Sol, at your own effort, unless I name a model.
+- Leave a subagent's model and effort unset unless I name them. Hooks start it on Opus under Fable, on Sol under Astra, and otherwise on your own model, at your effort.
 - Run parallel tasks in separate worktrees, made with your tool's worktree feature or else `git wt add <name> <base>`.
 - Once a subagent's work is squash-merged into its base branch, remove that subagent's worktree and branch: `git wt rm <name>`, then `git branch -D <name>`, or the tool's own cleanup. Leave worktrees of sessions the user started.
 - Squash every merge (`git merge --squash`), with a message in the style of the repo's `git log`.

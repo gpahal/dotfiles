@@ -15,7 +15,7 @@ If the redacted output is not enough to diagnose the bug, say so and ask the use
 
 ## Phase 1: Build a feedback loop
 
-**HITL bash script.** Last resort. If a human must click, drive _them_ with `scripts/hitl-loop.template.sh` so the loop is still structured. Copy it and edit its steps. Your shell has no terminal the user can type into, so ask the user to run the copy in a separate terminal window and paste the `--- Captured ---` block back.
+**HITL bash script.** If only a human can trigger the bug, drive _them_ with `scripts/hitl-loop.template.sh` so the loop is still structured. Copy it and edit its steps. Your shell has no terminal the user can type into, so ask the user to run the copy in a separate terminal window and paste the `--- Captured ---` block back.
 
 ### When you genuinely cannot build a loop
 

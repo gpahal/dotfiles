@@ -149,13 +149,18 @@ emit() {
 }
 
 # Required check names for the base branch, from rulesets and classic branch protection, so a
-# required check that hasn't started yet counts as pending. A 404 means no protection.
+# required check that hasn't started yet counts as pending. A 404 means no protection, and a 403 a
+# private repo whose plan can't read it. gh prints the error body to stdout, so only a call that
+# succeeds counts.
 required_checks() {
+    local out
     {
-        gh api "repos/$repo/rules/branches/$1" \
-            --jq '.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context'
-        gh api "repos/$repo/branches/$1/protection/required_status_checks" --jq '.contexts[]?, .checks[]?.context'
-    } 2> /dev/null | sort -u
+        out="$(gh api "repos/$repo/rules/branches/$1" \
+            --jq '.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context')" &&
+            printf '%s\n' "$out"
+        out="$(gh api "repos/$repo/branches/$1/protection/required_status_checks" \
+            --jq '.contexts[]?, .checks[]?.context')" && printf '%s\n' "$out"
+    } 2> /dev/null | grep . | sort -u
 }
 
 # poll: read the PR once, print its events, and exit when the condition holds or can't. Returns 1

@@ -26,7 +26,9 @@ case "$1 $2" in
         ;;
     "pr checks") jq -r "$filter" "$SANDBOX/checks.json" ;;
     "api repos/"*)
-        echo "gh: Not Found (HTTP 404)" >&2
+        # As gh does, the error body goes to stdout even with --jq
+        echo "{\"message\":\"Branch not protected\",\"status\":\"404\"}"
+        echo "gh: Branch not protected (HTTP 404)" >&2
         exit 1
         ;;
     *) exit 1 ;;

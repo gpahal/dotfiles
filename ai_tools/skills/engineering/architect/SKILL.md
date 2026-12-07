@@ -6,40 +6,30 @@ disable-model-invocation: true
 
 # Architect
 
-Design before implementing. Sketch types, function signatures, class shapes, and module boundaries with `not implemented` bodies and pseudocode. Draw up two structurally distinct candidates, synthesize one, then fill in code against the chosen sketch. If implementation proves the sketch wrong, throw it out and redesign.
+Sketch types, function signatures, class shapes, and module boundaries with `not implemented` bodies and pseudocode.
 
 Design files live beside the feature's spec and tickets under `.scratch/<feature-slug>/`: candidates under `design/candidates/<n>/`, the synthesized rationale at `DESIGN.md`. Reuse the slug of an existing `SPEC.md` if there is one; otherwise choose a slug that names the feature. The type sketch itself goes into the codebase.
 
-## Start
-
-Track the five phases as todos before starting.
-
-1. Ground
-2. Sketch
-3. Agree
-4. Implement
-5. Scrap
-
 ## Phase A: Ground the problem
 
-Build a real mental model of every system the new code touches. Trace the relevant subsystems: entry points, the data flow through them, which module owns which state, and the invariants each boundary protects. Write that traced model down as a grounding artifact for Phase B.
+Trace the relevant subsystems: entry points, the data flow through them, which module owns which state, and the invariants each boundary protects. Write that traced model down as a grounding artifact for Phase B.
 
-Naming a file isn't grounding. If the design redefines ownership or layering, suggest the user run the **why** skill on the existing shape, so its rationale becomes a constraint, not a guess. Only the user can start it.
+If the design redefines ownership or layering, suggest the user run the **why** skill on the existing shape, so its rationale becomes a constraint, not a guess. Only the user can start it.
 
 Skip Phase A only when the work is greenfield with no surrounding system to integrate.
 
 ## Phase B: Sketch
 
-Design it twice. Require two structurally distinct candidates before synthesis, even when the first looks sufficient. Whole-shape alternatives, not point fixes inside one shape. Each candidate produces a design package shaped per [`references/rationale-template.md`](references/rationale-template.md) in its own directory under `.scratch/<feature-slug>/design/candidates/<n>/`.
+Require two structurally distinct candidates before synthesis, even when the first looks sufficient. Whole-shape alternatives, not point fixes inside one shape. Each candidate produces a design package shaped per [`references/rationale-template.md`](references/rationale-template.md) in its own directory under `.scratch/<feature-slug>/design/candidates/<n>/`.
 
 - **Inside one module**: draw both candidates yourself, applying the discipline list in [`references/runner-prompt.md`](references/runner-prompt.md). Write the second candidate only after naming the first's load-bearing decision, and choose its opposite.
 - **Across modules**: start two candidate sub-agents in parallel, each given the design task, the Phase A grounding artifacts, `references/runner-prompt.md` as its prompt, and its output directory, so neither anchors on the other. A sub-agent can't load this skill, so also give each one the absolute paths of this `SKILL.md`, `references/runner-prompt.md`, and `references/rationale-template.md`. In Claude Code they're under `${CLAUDE_SKILL_DIR}`; in Codex, resolve them against this `SKILL.md`'s path. Start a third only if the two converge on one shape, and tell it that shape.
 
-Screen every candidate against [`references/design-red-flags.md`](references/design-red-flags.md) before synthesis. Assume the next contributor is an agent that sees only the files it opened, copies the nearest example, and takes the shortest path that compiles. Prefer the design where a change that looks right from one file is right for the whole repo.
+Screen every candidate against [`references/design-red-flags.md`](references/design-red-flags.md) before synthesis.
 
-Compare viable candidates on interface depth. Prefer the design that hides more complexity behind a smaller, simpler public surface. A rich interface can keep call chains short by concentrating capability instead of scattering it across layers.
+Compare viable candidates on interface depth. Prefer the design that hides more complexity behind a smaller, simpler public surface.
 
-Synthesize one design package: pick the candidate with the best shape as the base, graft what the others did better, and record what was rejected and why. That decision populates the rationale's "Synthesis decision" section. Save the synthesized package as `.scratch/<feature-slug>/DESIGN.md`.
+Synthesize one design package: pick the candidate with the best shape as the base, graft what the others did better, and record what was rejected and why. Save the synthesized package as `.scratch/<feature-slug>/DESIGN.md`.
 
 ## Phase C: Agree (opt-in)
 
@@ -81,4 +71,4 @@ When you scrap:
 
 ## Outputs
 
-The caller's usage is written first and the type sketch derived from it. One file with new types and signatures for small changes. Module map plus type definitions for larger work. The rationale ships alongside as `.scratch/<feature-slug>/DESIGN.md`, shaped per `references/rationale-template.md`, including the usage sketch and the synthesis decision.
+The caller's usage is written first and the type sketch derived from it. One file with new types and signatures for small changes. Module map plus type definitions for larger work.

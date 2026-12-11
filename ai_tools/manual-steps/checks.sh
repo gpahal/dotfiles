@@ -44,6 +44,22 @@ antigravity_signed_in() {
     step_check ai_tools/antigravity/install.sh agy_signed_in
 }
 
+# T3 Code keeps its own Antigravity login, and saves what it last found about each provider in
+# ~/.t3/caches/<provider instance>.json. Its auth.status is authenticated, unauthenticated, or unknown.
+# shellcheck disable=SC2088 # the path as shown
+t3_antigravity_signed_in() {
+    local cache="$HOME/.t3/caches/antigravity.json" auth
+    command -v jq &>/dev/null || manual_unknown "jq isn't installed" || return
+    [ -f "$cache" ] || manual_unknown "T3 Code hasn't checked Antigravity yet" || return
+    auth="$(jq -r '.auth.status // empty' "$cache" 2>/dev/null)" ||
+        manual_unknown "couldn't read ~/.t3/caches/antigravity.json" || return
+    case "$auth" in
+        authenticated) return 0 ;;
+        unauthenticated) return 1 ;;
+        *) manual_unknown "T3 Code hasn't checked its Antigravity login yet" ;;
+    esac
+}
+
 codex_signed_in() {
     local codex="${HOMEBREW_PREFIX:+$HOMEBREW_PREFIX/bin/codex}"
     [ -n "$codex" ] && [ -x "$codex" ] && "$codex" login status &>/dev/null

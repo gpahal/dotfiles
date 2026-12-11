@@ -32,7 +32,8 @@ MD
         --check antigravity_signed_in "Signed in to Antigravity" <<'MD'
 Run `agy login`. The Antigravity app shares its login.
 MD
-    manual_step macos t3-antigravity --parent logins --bullet <<'MD'
+    manual_step macos t3-antigravity --parent logins --bullet \
+        --check t3_antigravity_signed_in "Signed in to Antigravity in T3 Code" <<'MD'
 In T3 Code's **Settings**, sign in to Antigravity. T3 Code keeps this login apart from `agy`'s.
 MD
     manual_step macos codex-hook --check codex_hook_trusted "Codex's subagent hook trusted" <<'MD'
@@ -109,7 +110,8 @@ MD
         --check t3_mac_paired "T3 Code on the laptop paired with the service" <<'MD'
 Run `t3 pair --tailscale` and paste the link in T3 Code on the laptop (**Settings → Connections → Add environment**). Don't use T3 Code's SSH connection type, which can start a second server.
 MD
-    manual_step ubuntu t3-antigravity --parent t3-code --bullet <<'MD'
+    manual_step ubuntu t3-antigravity --parent t3-code --bullet \
+        --check t3_antigravity_signed_in "Signed in to Antigravity in T3 Code" <<'MD'
 In T3 Code on the laptop, open the service's **Settings** and sign in to Antigravity. T3 Code keeps this login apart from `agy`'s.
 MD
     manual_step ubuntu t3-browser --parent t3-code --bullet --elsewhere \

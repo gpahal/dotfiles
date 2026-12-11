@@ -1,8 +1,8 @@
 #!/bin/bash
 # shellcheck disable=SC2329 # the step calls the replaced functions
 
-# The ubuntu step on a set-up machine: smartd, sysctl, disk encryption, and installing missing
-# packages. test-ubuntu-tailscale.sh covers Tailscale.
+# The ubuntu step on a set-up machine: smartd, sysctl, earlyoom, the watchdog, /tmp, disk
+# encryption, and installing missing packages. test-ubuntu-tailscale.sh covers Tailscale.
 
 # shellcheck source=lib.sh
 source "$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
@@ -87,6 +87,52 @@ mv "$SANDBOX/sbin/sysctl" "$STUB_DIR/"
 rm "$HOME/.cargo/bin/sysctl"
 # shellcheck disable=SC2034 # sbin_cmd reads it
 SBIN_PATH="$STUB_DIR"
+
+# earlyoom runs on the step's thresholds, so a changed drop-in restarts it
+echo "# older" > "$EARLYOOM_DROP_IN"
+assert_exit 3 main --status
+assert_contains "$RUN_OUTPUT" "missing    earlyoom ends the biggest process before memory runs out"
+assert_exit 0 main
+cmp -s "$REPO_DIR/ubuntu/systemd/earlyoom.conf" "$EARLYOOM_DROP_IN" || fail "earlyoom's drop-in wasn't replaced"
+assert_file_contains "$STUB_LOG" "sudo systemctl restart earlyoom.service"
+assert_exit 0 main --status
+
+# A watchdog driver that finds no device fails the step, and status says why
+WATCHDOG_ITEM="Hardware watchdog resets the machine once it has hung for 10min ($WATCHDOG_CONF)"
+assert_file_contains "$WATCHDOG_CONF" "RuntimeWatchdogSec=10min"
+assert_file_contains "$REPO_DIR/ubuntu/systemd/dotfiles-watchdog.service" "modprobe $WATCHDOG_MODULE"
+rm "$WATCHDOG_DEVICE"
+touch "$SANDBOX/no-watchdog"
+assert_exit 3 main --status
+assert_contains "$RUN_OUTPUT" "missing    $WATCHDOG_ITEM: the sp5100_tco driver found no watchdog on this board"
+assert_exit 1 main
+assert_contains "$RUN_OUTPUT" "No $WATCHDOG_DEVICE: the sp5100_tco driver found no watchdog on this board"
+rm "$SANDBOX/no-watchdog"
+assert_exit 0 main
+assert_file_contains "$STUB_LOG" "sudo systemctl restart dotfiles-watchdog.service"
+assert_exit 0 main --status
+assert_contains "$RUN_OUTPUT" "ok         $WATCHDOG_ITEM"
+# A VM's host resets it
+stub systemd-detect-virt
+rm "$WATCHDOG_CONF"
+assert_exit 0 main --status
+assert_contains "$RUN_OUTPUT" "skipped    Hardware watchdog: this is a VM"
+assert_exit 0 main
+[ ! -e "$WATCHDOG_CONF" ] || fail "the watchdog was set up in a VM"
+stub systemd-detect-virt 'exit 1'
+assert_exit 0 main
+
+# /tmp stays in memory until the reboot after the mask, which status says without asking again
+echo tmpfs > "$SANDBOX/tmp-fstype"
+assert_exit 0 main --status
+assert_contains "$RUN_OUTPUT" "info       /tmp on disk, so its files don't use memory (tmp.mount masked): from the next reboot"
+assert_exit 0 main
+assert_file_not_contains "$STUB_LOG" "mask tmp.mount"
+rm "$SANDBOX/tmp-fstype" "$SANDBOX/units/tmp.mount.masked"
+assert_exit 3 main --status
+assert_contains "$RUN_OUTPUT" "missing    /tmp on disk"
+assert_exit 0 main
+assert_contains "$RUN_OUTPUT" "/tmp moves to disk at the next reboot"
 
 stub lsblk 'case "$2" in
     TYPE) cat "$SANDBOX/lsblk-types" ;;

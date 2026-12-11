@@ -1,8 +1,9 @@
 #!/bin/bash
 # shellcheck disable=SC2329 # the step calls the functions this test replaces
 
-# The docker step: a fresh install, its units, the docker group, a source a release upgrade left
-# behind, its daemon.json merge, and status's read-only checks of the daemon. test-apt-sources.sh
+# The docker step: a fresh install, its units, the containers' memory cap, the docker group, a
+# source a release upgrade left behind, its daemon.json merge, and status's read-only checks of the
+# daemon. test-apt-sources.sh
 # covers add_apt_repo.
 
 # shellcheck source=lib.sh
@@ -47,6 +48,8 @@ docker_set_up() {
     printf '%s\n' "${DOCKER_PACKAGES[@]}" > "$SANDBOX/installed"
     mkdir -p "$(dirname "$DOCKER_DAEMON_CONFIG")" "$(dirname "$DOCKER_UNATTENDED_CONF")" "$(dirname "$DOCKER_SOURCES")"
     jq "$DOCKER_DAEMON_SETTINGS" <<< '{}' > "$DOCKER_DAEMON_CONFIG"
+    mkdir -p "$(dirname "$DOCKER_SLICE")"
+    cp "$DOCKER_SLICE_SRC" "$DOCKER_SLICE"
     printf '%s\n' "$DOCKER_UNATTENDED_CONTENT" > "$DOCKER_UNATTENDED_CONF"
     docker_sources > "$DOCKER_SOURCES"
     touch "$SANDBOX/in-group"
@@ -75,7 +78,14 @@ assert_not_contains "$RUN_OUTPUT" "apt source"
 answer yes
 assert_exit 0 main
 assert_file_contains "$DOCKER_SOURCES" "Signed-By: $DOCKER_KEYRING"
+assert_eq docker.slice "$(jq -r '.["cgroup-parent"]' "$DOCKER_DAEMON_CONFIG")" "the slice new containers start in"
+assert_eq "" "$(cmp "$DOCKER_SLICE_SRC" "$DOCKER_SLICE" 2>&1)" "the containers' slice"
 assert_exit 0 main --status
+# A slice systemd hasn't reloaded still has its old cap, or none
+touch "$UNITS/reload-needed"
+assert_exit 3 main --status
+assert_contains "$RUN_OUTPUT" "missing    Containers capped together at 60% of RAM, with no swap"
+rm "$UNITS/reload-needed"
 
 assert_exit 0 main
 assert_contains "$RUN_OUTPUT" "already installed and set up"
@@ -277,7 +287,7 @@ assert_exit 0 daemon_configured
 
 before="$(/bin/ls -li "$DOCKER_DAEMON_CONFIG")"
 assert_exit 0 configure_daemon
-assert_contains "$RUN_OUTPUT" "already sets log-driver, live-restore, localhost-only published ports, and address pools"
+assert_contains "$RUN_OUTPUT" "already sets log-driver, live-restore, localhost-only published ports, address pools, and the containers' slice"
 assert_eq "$before" "$(/bin/ls -li "$DOCKER_DAEMON_CONFIG")" "daemon.json after a re-run"
 assert_file_not_contains "$STUB_LOG" "systemctl"
 

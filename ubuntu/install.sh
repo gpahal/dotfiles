@@ -20,6 +20,8 @@ source "$UBUNTU_LIB_DIR/firewall.sh"
 source "$UBUNTU_LIB_DIR/health.sh"
 # shellcheck source=lib/power.sh
 source "$UBUNTU_LIB_DIR/power.sh"
+# shellcheck source=lib/memory.sh
+source "$UBUNTU_LIB_DIR/memory.sh"
 # shellcheck source=lib/updates.sh
 source "$UBUNTU_LIB_DIR/updates.sh"
 # shellcheck source=lib/tailscale.sh
@@ -65,6 +67,24 @@ kernel.panic = 10
 # Room for the file watchers agents run in many worktrees
 fs.inotify.max_user_instances = 1024
 fs.inotify.max_user_watches = 1048576'
+EARLYOOM_UNIT=earlyoom.service
+EARLYOOM_DROP_IN_SRC="$DOTFILES_DIR/ubuntu/systemd/earlyoom.conf"
+EARLYOOM_DROP_IN=/etc/systemd/system/earlyoom.service.d/dotfiles.conf
+# This desktop's AMD chipset watchdog, as in ubuntu/systemd/dotfiles-watchdog.service
+WATCHDOG_MODULE=sp5100_tco
+WATCHDOG_UNIT=dotfiles-watchdog.service
+WATCHDOG_UNIT_SRC="$DOTFILES_DIR/ubuntu/systemd/$WATCHDOG_UNIT"
+WATCHDOG_UNIT_FILE="/etc/systemd/system/$WATCHDOG_UNIT"
+WATCHDOG_DEVICE=/dev/watchdog0
+# Long enough for a slow but live machine, since a reset ends every running agent
+WATCHDOG_TIMEOUT=10min
+WATCHDOG_CONF=/etc/systemd/system.conf.d/10-dotfiles-watchdog.conf
+WATCHDOG_CONF_CONTENT="# From the dotfiles ubuntu step: the hardware watchdog resets the machine once systemd hasn't
+# answered it for this long, as when the machine hangs
+[Manager]
+RuntimeWatchdogSec=$WATCHDOG_TIMEOUT"
+# Ubuntu keeps /tmp in memory, up to half of it
+TMP_MOUNT=tmp.mount
 # smartd.service is an alias
 SMARTD_UNIT=smartmontools.service
 SMARTD_HOOK_SRC="$DOTFILES_DIR/ubuntu/smartd-notify.sh"
@@ -90,7 +110,7 @@ NTFY_LIB=/usr/local/lib/dotfiles/ntfy.sh
 HEALTH_UNIT_DIR="$HOME/.config/systemd/user"
 # Not XDG_DATA_HOME either: the units run the script from %h/.local/share
 HEALTH_ALERT_DIR="$HOME/.local/share/dotfiles/health-alert"
-HEALTH_UNITS=(dotfiles-health.service dotfiles-health.timer dotfiles-boot-notice.service)
+HEALTH_UNITS=(dotfiles-health.service dotfiles-health.timer dotfiles-boot-notice.service dotfiles-oom-notice.service)
 FWUPD_METADATA_DIRS="/var/lib/fwupd/metadata /var/cache/fwupd/metadata"
 AUTO_UPGRADES_CONF=/etc/apt/apt.conf.d/20auto-upgrades
 AUTO_UPGRADES_CONTENT='APT::Periodic::Enable "1";
@@ -141,6 +161,8 @@ ubuntu_root_files() {
     "$1" "$SMARTD_HOOK_SRC" "$SMARTD_HOOK"
     "$1" "$UPS_NOTIFY_SRC" "$UPS_NOTIFY"
     "$1" "$NTFY_LIB_SRC" "$NTFY_LIB"
+    "$1" "$EARLYOOM_DROP_IN_SRC" "$EARLYOOM_DROP_IN"
+    "$1" "$WATCHDOG_UNIT_SRC" "$WATCHDOG_UNIT_FILE"
 }
 
 # Installed outside the repo, since the UPS notifier runs as nut, who may not be able to read it
@@ -169,6 +191,16 @@ ubuntu_items() {
     ! sysctl_file_written || text="Put $SYSCTL_CONF in effect, which an earlier run wrote: sysctl --system"
     item --sudo "Reboot 10 s after a kernel panic, and more inotify instances and watches ($SYSCTL_CONF)" \
         "$text" sysctl_written apply_sysctl
+    item --sudo "earlyoom ends the biggest process before memory runs out ($EARLYOOM_DROP_IN)" \
+        "Keep the machine answering when memory runs out: install earlyoom, which ends the biggest process first, and write $EARLYOOM_DROP_IN" \
+        earlyoom_ready install_earlyoom
+    # Skipped in a VM, whose host resets it
+    in_vm || item --sudo "Hardware watchdog resets the machine once it has hung for $WATCHDOG_TIMEOUT ($WATCHDOG_CONF)" \
+        "Reset the machine once it has hung for $WATCHDOG_TIMEOUT: load the $WATCHDOG_MODULE watchdog driver at boot ($WATCHDOG_UNIT_FILE) and write $WATCHDOG_CONF" \
+        watchdog_armed arm_watchdog
+    item --sudo "/tmp on disk, so its files don't use memory ($TMP_MOUNT masked)" \
+        "Keep /tmp's files out of memory: mask $TMP_MOUNT, which puts /tmp on disk from the next reboot" \
+        tmp_on_disk move_tmp_to_disk
     item --sudo "Linger, so user services start at boot" \
         "Start your user services at boot, without a login: loginctl enable-linger" lingering enable_linger
     if "$apply"; then
@@ -327,7 +359,13 @@ status() {
     local uuid name wired=false packages MEMO_SCOPE="${MEMO_SCOPE:-$((MEMO_SEQ += 1))}"
     cache_checks
     ubuntu_items
-    items_status sleep_masked sleep_conf_written sysctl_written lingering
+    items_status sleep_masked sleep_conf_written sysctl_written earlyoom_ready
+    if in_vm; then
+        status_item skipped "Hardware watchdog: this is a VM, whose host resets it"
+    else
+        items_status watchdog_armed
+    fi
+    items_status tmp_on_disk lingering
     status_check "smartmontools, with smartd enabled at boot" smartd_enabled
     if in_vm; then
         status_item skipped "smartd running: this is a VM, whose host manages the disks"

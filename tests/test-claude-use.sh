@@ -1,7 +1,8 @@
 #!/bin/bash
 
-# claude-use and the claude functions in zsh/functions.zsh: the account claude runs, and the Claude
-# model selections in T3 Code's settings, which it switches without touching other providers'.
+# claude-use and the claude and codex functions in zsh/functions.zsh: the account claude runs, the
+# Claude model selections in T3 Code's settings, which it switches without touching other
+# providers', and the slice a session starts in.
 
 # shellcheck source=lib.sh
 source "$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
@@ -11,6 +12,8 @@ USE="$REPO_DIR/ai_tools/claude-code/claude-use.sh"
 STATE="$HOME/.local/state/dotfiles/claude-account"
 T3="$HOME/.t3/userdata/settings.json"
 
+# No systemd user manager until the last cases, as on macOS
+stub systemd-run 'exit 1'
 # Signed in to main only
 # shellcheck disable=SC2016 # expanded when the stub runs
 stub claude 'if [ "$1 $2" == "auth status" ]; then
@@ -110,4 +113,16 @@ use main > /dev/null
 assert_eq "CLAUDE_CONFIG_DIR=$HOME/.claude-backup x" "$(in_zsh "eval 'claude-b x'")" "claude-b on main"
 assert_eq "CLAUDE_CONFIG_DIR=$SANDBOX/mine x" "$(CLAUDE_CONFIG_DIR="$SANDBOX/mine" in_zsh 'claude x')" \
     "claude with a CLAUDE_CONFIG_DIR of your own"
+
+# With a systemd user manager, claude and codex start in a scope under T3 Code's slice, where the
+# heavy step caps every agent session together
+# shellcheck disable=SC2016 # expanded when the stub runs
+stub systemd-run 'while [ "$1" != -- ]; do printf "%s " "$1"; shift; done; shift; exec "$@"'
+stub codex 'echo "codex $*"'
+scope="--user --scope --quiet --collect --slice=app-t3code-terminal.slice"
+assert_eq "$scope CLAUDE_CONFIG_DIR=$HOME/.claude-backup x" "$(in_zsh 'claude-backup x')" "claude with a user manager"
+assert_eq "$scope codex y" "$(in_zsh 'codex y')" "codex with a user manager"
+# Where the manager can't be reached, the CLI still starts
+stub systemd-run 'exit 1'
+assert_eq "codex y" "$(in_zsh 'codex y')" "codex without a user manager"
 test_done

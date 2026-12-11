@@ -172,6 +172,7 @@ Notifications travel over SSH to Ghostty on the laptop. The script sets Claude C
 One T3 Code server runs as a service, so the laptop and phone share it. Never start a second one on the same data.
 
 - **Service (script).** The `t3` CLI and a service on loopback port 3773, started at boot, telemetry off. `systemctl --user status t3code`; log in `~/.t3/userdata/logs/boot-service.log`.
+- **Memory (script).** The script runs `t3 service protect --yes` after asking, since the command needs sudo. The command reserves memory for the server, SSH, and Tailscale, and has the out-of-memory killer pick agents first. `t3 service status` shows it, and `t3 service protect --undo` removes it. Agents share 25% of the memory with `claude` and `codex` sessions from a terminal; see [Heavy commands](../README.md#heavy-commands).
 - While another server runs, such as the desktop app's own before the script turns it off, the script leaves the service and its settings alone, and `--status` reports it. Stop it or quit T3 Code, then re-run.
 - The service and the desktop app get the same [app settings](#app-settings), and the script asks before restarting the service.
 - Agents get the `docker` group after the first reboot. It's root-equivalent.

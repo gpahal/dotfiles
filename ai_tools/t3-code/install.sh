@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-# Install T3 Code and set its settings, and on Ubuntu run its server as a service.
+# Install T3 Code and set its settings, and on Ubuntu run its server as a protected service.
 # Installs a cask and runs launchctl (macOS), or apt and systemctl --user (Ubuntu), whatever HOME
 # is; test in a macOS VM or spare Mac, and an Ubuntu VM with systemd such as an OrbStack machine.
 # On Ubuntu the desktop app connects to the service, with its own server off.
@@ -594,8 +594,8 @@ configure_t3_code_ubuntu() {
         elif [ "$update_status" -eq 2 ]; then
             echo "  Without its drop-in, the service would serve on every interface, so setup doesn't" >&2
             echo "  install, enable, or start it." >&2
-        else
-            ensure_t3_code_service || step_failed=true
+        elif ! ensure_t3_code_service || ! protect_t3_code_service; then
+            step_failed=true
         fi
     fi
 
@@ -714,6 +714,32 @@ ensure_t3_code_service() {
     fi
     t3_code_check_listeners || return 1
     warn_t3_code_service_docker_group
+}
+
+# What the kernel applies to the running service, whoever set it
+t3_code_protected() {
+    [[ "$("$HOME/.local/bin/t3" service status 2>/dev/null)" == *"Memory protection: on"* ]]
+}
+
+T3_CODE_PROTECTED_LABEL="T3 Code's server, SSH, and Tailscale keep their memory when agents fill it (t3 service protect)"
+
+# t3 runs as you and asks sudo only to write its drop-ins. The server takes its lower
+# out-of-memory score when it next restarts, as t3 says.
+run_t3_code_protect() {
+    "$HOME/.local/bin/t3" service protect --yes || return 1
+    t3_code_protected && return 0
+    echo "  t3 service protect ran, but t3 service status doesn't show memory protection on." >&2
+    return 1
+}
+
+# Its own question, in its own scope, since the service it protects is installed after the step's
+# first one
+protect_t3_code_service() {
+    local MEMO_SCOPE="$((MEMO_SEQ += 1))"
+    items_reset
+    item --sudo "" "Keep T3 Code's server, SSH, and Tailscale running when agents fill the memory: run t3 service protect --yes, which adds systemd drop-ins that reserve memory for them and make the out-of-memory killer pick agents first" \
+        t3_code_protected run_t3_code_protect
+    items_apply_confirmed --done "  $T3_CODE_PROTECTED_LABEL: already on"
 }
 
 t3_code_process_groups() {
@@ -922,6 +948,9 @@ status() {
         t3_code_drop_in_current
     ! "$jq" || t3_code_status_server_settings
     t3_code_status_service
+    if "$have_cli" && [ -f "$T3_CODE_SERVICE_UNIT" ]; then
+        status_check "$T3_CODE_PROTECTED_LABEL" t3_code_protected
+    fi
     if [ -f "$T3_CODE_SERVICE_UNIT" ]; then
         status_check "T3 Code service enabled at boot" unit_enabled --user t3code.service
         status_check "Linger enabled for T3 Code to start without login" lingering

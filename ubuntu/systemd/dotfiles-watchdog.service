@@ -1,0 +1,15 @@
+# From the dotfiles ubuntu step: load the hardware watchdog's driver at boot. Ubuntu deny-lists
+# every watchdog driver, which stops modules-load.d as well, but not a modprobe by name. systemd
+# opens the device once it appears, and with RuntimeWatchdogSec set, the board resets the machine
+# when systemd stops answering.
+[Unit]
+Description=Load the hardware watchdog driver
+ConditionVirtualization=no
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/modprobe sp5100_tco
+
+[Install]
+WantedBy=multi-user.target

@@ -2,7 +2,8 @@
 # shellcheck disable=SC2329
 
 # The t3-code step on Ubuntu: the t3 CLI, the server settings, and the t3code.service user service
-# with its drop-in, which other servers on its data, the desktop app, and its listeners hold back.
+# with its drop-in and its memory protection, which other servers on its data, the desktop app,
+# and its listeners hold back.
 
 REAL_SLEEP="$(command -v sleep)"
 # shellcheck source=lib.sh
@@ -69,12 +70,20 @@ stub ss '
 state="$SANDBOX/state"
 [ ! -f "$state/user-t3code.service.active" ] || echo "LISTEN 0      511        127.0.0.1:3773      0.0.0.0:*"
 [ ! -f "$state/listeners" ] || cat "$state/listeners"'
-# A t3 CLI in ~/.local/bin, where the t3 installer puts it
-stub_at "$HOME/.local/bin/t3" 'if [ "$*" == "service install" ]; then
-    state="$SANDBOX/state"
-    mkdir -p "$HOME/.config/systemd/user"
-    touch "$HOME/.config/systemd/user/t3code.service" "$state/user-t3code.service.active" "$state/user-t3code.service.enabled"
-fi'
+# A t3 CLI in ~/.local/bin, where the t3 installer puts it. Its service is protected unless
+# $SANDBOX/unprotected exists, which service protect removes unless $SANDBOX/protect-fails exists.
+stub_at "$HOME/.local/bin/t3" 'case "$*" in
+    "service install")
+        state="$SANDBOX/state"
+        mkdir -p "$HOME/.config/systemd/user"
+        touch "$HOME/.config/systemd/user/t3code.service" "$state/user-t3code.service.active" "$state/user-t3code.service.enabled"
+        ;;
+    "service status")
+        if [ -e "$SANDBOX/unprotected" ]; then echo "  Memory protection: off, user.slice grants none. Run \`t3 service protect\`."
+        else echo "  Memory protection: on (t3 service protect)"; fi
+        ;;
+    "service protect --yes") [ -e "$SANDBOX/protect-fails" ] || rm -f "$SANDBOX/unprotected" ;;
+esac'
 
 replace_fn t3_code_in_service_cgroup 'false'
 # Linger on
@@ -305,6 +314,32 @@ assert_contains "$RUN_OUTPUT" "already set"
 assert_file_not_contains "$STUB_LOG" "systemctl --user stop"
 run status
 assert_not_contains "$RUN_OUTPUT" "restarted for its drop-in"
+
+# An unprotected service is protected after a yes; a no leaves it, and a protect that changes
+# nothing fails the step
+PROTECTED="T3 Code's server, SSH, and Tailscale keep their memory when agents fill it (t3 service protect)"
+reset
+installed_unit
+running_service
+touch "$SANDBOX/unprotected"
+run status
+assert_contains "$RUN_OUTPUT" "missing    $PROTECTED"
+assert_exit 0 configure_t3_code_ubuntu
+assert_contains "$RUN_OUTPUT" "- Keep T3 Code's server, SSH, and Tailscale running when agents fill the memory: run t3 service protect --yes"
+assert_file_not_contains "$STUB_LOG" "t3 service protect"
+answer yes
+touch "$SANDBOX/protect-fails"
+assert_exit 1 configure_t3_code_ubuntu
+assert_contains "$RUN_OUTPUT" "t3 service status doesn't show memory protection on"
+rm "$SANDBOX/protect-fails"
+assert_exit 0 configure_t3_code_ubuntu
+assert_file_contains "$STUB_LOG" "t3 service protect --yes"
+assert_exit 0 configure_t3_code_ubuntu
+assert_contains "$RUN_OUTPUT" "$PROTECTED: already on"
+assert_file_not_contains "$STUB_LOG" "t3 service protect"
+answer no
+run status
+assert_contains "$RUN_OUTPUT" "ok         $PROTECTED"
 
 # Every listener on the port must be loopback, and an ss failure is unknown
 reset

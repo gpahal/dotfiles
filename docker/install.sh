@@ -27,11 +27,15 @@ DOCKER_UNATTENDED_CONF=/etc/apt/apt.conf.d/52dotfiles-docker
 DOCKER_UNATTENDED_CONTENT='// From the dotfiles docker step: install Docker updates with the daily security updates
 Unattended-Upgrade::Origins-Pattern { "origin=Docker,label=Docker CE"; };'
 DOCKER_DAEMON_CONFIG=/etc/docker/daemon.json
-DOCKER_DAEMON_KEYS="log-driver, live-restore, localhost-only published ports, and address pools"
+DOCKER_DAEMON_KEYS="log-driver, live-restore, localhost-only published ports, address pools, and the containers' slice"
+# The slice dockerd makes containers' scopes in, so one cap covers them all
+DOCKER_SLICE_SRC="$DOTFILES_DIR/docker/docker.slice"
+DOCKER_SLICE=/etc/systemd/system/docker.slice
 # Published ports bypass ufw, so bind them to 127.0.0.1. The default pools reach 192.168.0.0/16,
 # which ufw lets SSH in from; /24s so a Compose project per worktree doesn't exhaust them.
 DOCKER_DAEMON_SETTINGS='
     .["log-driver"] = "local" | .["live-restore"] = true | .ip = "127.0.0.1"
+    | .["cgroup-parent"] = "docker.slice"
     | .["default-network-opts"].bridge["com.docker.network.bridge.host_binding_ipv4"] = "127.0.0.1"
     | .["default-address-pools"] = [
         {base: "172.17.0.0/16", size: 24}, {base: "172.18.0.0/15", size: 24},
@@ -43,6 +47,20 @@ DOCKER_DAEMON_SETTINGS='
 
 docker_installed() {
     apt_installed "${DOCKER_PACKAGES[@]}"
+}
+
+# Only scripts/copy-back.sh calls it
+docker_root_files() {
+    "$1" "$DOCKER_SLICE_SRC" "$DOCKER_SLICE"
+}
+
+# Loaded too: after a failed daemon-reload systemd holds the old cap, or none
+containers_capped() {
+    cmp -s "$DOCKER_SLICE_SRC" "$DOCKER_SLICE" && unit_loaded_current docker.slice
+}
+
+cap_containers() {
+    install_root_unit "$DOCKER_SLICE_SRC" "$DOCKER_SLICE"
 }
 
 # Cached through a memo scope, such as one status run
@@ -92,7 +110,9 @@ socket_ready() {
 # docker_items [repair]: repair adds apply's rewrite of Docker's apt source. Order matters: the
 # daemon config goes before enabling the service, so it isn't restarted for it.
 docker_items() {
-    local daemon_pending="Rotate container logs, keep containers up across daemon restarts, publish ports on 127.0.0.1 unless given an address, and give new networks /24s outside 192.168.0.0/16: set $DOCKER_DAEMON_KEYS in $DOCKER_DAEMON_CONFIG"
+    local cap
+    local daemon_pending="Rotate container logs, keep containers up across daemon restarts, publish ports on 127.0.0.1 unless given an address, give new networks /24s outside 192.168.0.0/16, and start new containers in docker.slice: set $DOCKER_DAEMON_KEYS in $DOCKER_DAEMON_CONFIG"
+    cap="$(sed -n 's/^MemoryMax=//p' "$DOCKER_SLICE_SRC")"
     daemon_config_unreadable && daemon_pending="Check $DOCKER_DAEMON_CONFIG and set $DOCKER_DAEMON_KEYS in it"
     items_reset
     item --sudo "Docker Engine from Docker's apt repo" "Install ${DOCKER_PACKAGES[*]} from Docker's apt repo" \
@@ -101,6 +121,10 @@ docker_items() {
         item --sudo "" "Rewrite Docker's apt source for $(ubuntu_codename) ($(apt_source_state "$DOCKER_SOURCES" "$(docker_sources)")): write $DOCKER_SOURCES" \
             docker_source_ok add_docker_repo
     item --sudo "docker.socket enabled and listening" "Enable docker.socket" socket_ready "enable_units_now docker.socket"
+    # Before the daemon config, so the slice is capped when the first container starts in it
+    item --sudo "Containers capped together at $cap of RAM, with no swap ($DOCKER_SLICE)" \
+        "Cap all containers together at $cap of RAM, with no swap, which heavy counts against its budget: install $DOCKER_SLICE" \
+        containers_capped cap_containers
     item --sudo "$DOCKER_DAEMON_KEYS in $DOCKER_DAEMON_CONFIG" "$daemon_pending$(daemon_restart_note)" \
         daemon_configured configure_installed_daemon
     item --sudo "Docker starts at boot (docker.service enabled)" \
@@ -128,7 +152,8 @@ daemon_restart_note() {
     docker_active || return 0
     printf '%s' ". This restarts the running daemon, which stops running containers unless"
     printf '%s' " live-restore was already on; only those with a restart policy come back. The port"
-    printf '%s' " binding applies to the default bridge, and to networks created from now on"
+    printf '%s' " binding applies to the default bridge, and to networks created from now on, and"
+    printf '%s' " the slice to containers created from now on"
 }
 
 # Sets DOCKER_OUT and DOCKER_STATUS, which the caller declares local. Returns 0 on success, 1 when
@@ -251,7 +276,7 @@ status() {
     else
         status_item info "$CURRENT_USER not in the docker group, which is optional: sudo docker works without it; sudo usermod -aG docker $CURRENT_USER adds you, and is root-equivalent"
     fi
-    items_status socket_ready starts_at_boot
+    items_status socket_ready starts_at_boot containers_capped
     if daemon_config_unreadable && ! sudo_ready; then
         status_needs_root "$DOCKER_DAEMON_KEYS in $DOCKER_DAEMON_CONFIG" "only root can read it"
     elif status_require_cmd jq "$DOCKER_DAEMON_KEYS in $DOCKER_DAEMON_CONFIG"; then
@@ -343,7 +368,7 @@ apply() {
     fi
     # Fresh packages enable and start both units, so they're left out of the list, and checked only
     # once the packages are in
-    items_apply_confirmed docker_installed daemon_configured docker_auto_updates_configured || result=1
+    items_apply_confirmed docker_installed containers_capped daemon_configured docker_auto_updates_configured || result=1
     if docker_installed; then
         fresh=true
         items_apply_confirmed socket_ready starts_at_boot || result=1

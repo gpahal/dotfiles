@@ -25,6 +25,7 @@ assert_file_contains "$STUB_LOG" "systemctl --user daemon-reload"
 USER_UNITS="$HOME/.config/systemd/user"
 assert_file_contains "$STUB_LOG" "systemctl --user enable --now dotfiles-health.timer"
 assert_file_contains "$STUB_LOG" "systemctl --user enable dotfiles-boot-notice.service"
+assert_file_contains "$STUB_LOG" "systemctl --user enable --now dotfiles-oom-notice.service"
 
 # With no SSH key login to go by, the VM opt-in turns password logins off
 export DOTFILES_ASSUME_YES=1 DOTFILES_SSH_KEY_ONLY=1
@@ -96,7 +97,7 @@ mv "$SMARTD_HOOK.gone" "$SMARTD_HOOK"
 stub systemd-detect-virt 'exit 1'
 
 mkdir -p "$(dirname "$NTFY_URL_FILE")"
-url_label="Disk, UPS, health, and boot alerts sent to this machine's ntfy server"
+url_label="Disk, UPS, health, boot, and out-of-memory alerts sent to this machine's ntfy server"
 # The token check asks the local server
 stub_ntfy_curl
 # Only you, nut, and root may read the URL and the token

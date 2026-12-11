@@ -1,8 +1,8 @@
 #!/bin/bash
 
 # ubuntu/health-alert.sh: what status needs attention pushed to ntfy without repeats, a setup.sh
-# that couldn't run, a missing or unrecorded checkout, the boot notice, and the ubuntu step's report of a
-# failed last run.
+# that couldn't run, a missing or unrecorded checkout, the boot notice, the out-of-memory notice,
+# and the ubuntu step's report of a failed last run.
 
 # shellcheck source=lib.sh
 source "$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
@@ -225,6 +225,25 @@ assert_contains "$RUN_OUTPUT" "Couldn't push the boot notice to ntfy"
 rm "$SANDBOX/curl-fails"
 assert_exit 0 "$BASH" "$ALERT" boot
 assert_file_contains "$STUB_LOG" "-H Title: $(hostname) started"
+
+# kills pushes each process earlyoom ends, and nothing for its other lines. A process's SIGKILL
+# replaces its SIGTERM, and a push that fails doesn't stop the next.
+stub journalctl 'printf "%s\n" "mem avail:   900 of 58739 MiB ( 1.53%), swap free: 0 of 8191 MiB ( 0.00%)" \
+    "low memory! at or below SIGTERM limits: mem  6.00%, swap 100.00%" \
+    "sending SIGTERM to process 4242 uid 1000 \"node\": oom_score 823, oom_score_adj 200, VmRSS 24000 MiB, cmdline \"node sim.js\"" \
+    "sending SIGKILL to process 4242 uid 1000 \"node\": oom_score 823, oom_score_adj 200, VmRSS 24000 MiB, cmdline \"node sim.js\"" \
+    "process 4242 exited after 0.1 seconds"'
+assert_exit 0 "$BASH" "$ALERT" kills
+assert_file_contains "$STUB_LOG" "journalctl --follow --lines=0 --output=cat --unit=earlyoom.service"
+assert_file_contains "$STUB_LOG" "-H Title: Out of memory on $(hostname) -H Priority: high -H Tags: warning -H X-Sequence-ID: oom-4242 --data-raw earlyoom ended a process to keep $(hostname) answering: SIGTERM to process 4242 uid 1000 \"node\": oom_score 823, oom_score_adj 200, VmRSS 24000 MiB, cmdline \"node sim.js\" -K -"
+assert_eq 2 "$(grep -c "^curl .*X-Sequence-ID: oom-4242" "$STUB_LOG")" "pushes for one process's SIGTERM and SIGKILL"
+touch "$SANDBOX/push-fails"
+assert_exit 0 "$BASH" "$ALERT" kills
+assert_eq 2 "$(grep -c "Couldn't push the out-of-memory notice to ntfy" <<< "$RUN_OUTPUT")" "failed pushes reported"
+rm "$SANDBOX/push-fails"
+# A log that can't be followed fails the unit, which restarts it
+stub journalctl 'exit 1'
+assert_exit 1 "$BASH" "$ALERT" kills
 
 rm "$DOTFILES_NTFY_URL_FILE"
 assert_exit 1 "$BASH" "$ALERT" boot

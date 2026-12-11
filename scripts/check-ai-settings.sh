@@ -4,7 +4,7 @@ set -euo pipefail
 # Check the claude-code and codex steps' settings, the reviewer flags, and Codex's sandbox against
 # the installed CLIs.
 # Each doctor must first reject a broken file, so a change in its output can't turn this into a pass.
-# claude doctor skips unknown keys, so each listed key is also looked for in the binary's schema.
+# claude doctor skips unknown keys, so each listed key is also given a wrong type for it to report.
 # codex doctor skips unknown [desktop] keys; the codex step's --status checks them in the ChatGPT
 # app, when it's installed.
 
@@ -47,16 +47,18 @@ claude_binary() {
     echo "$path"
 }
 
-# The last part of each key in claude-settings-keys.txt, leaving out hook events and env names,
-# which aren't schema keys
+# Each key in claude-settings-keys.txt, leaving out hook events, env names, and model IDs, which
+# aren't schema keys
 claude_schema_keys() {
-    grep -v '^#' "$REPO_DIR/scripts/claude-settings-keys.txt" | grep -vE '^(env|hooks)\.' |
-        awk -F . '$NF != "*" { print $NF }' | sort -u
+    grep -v '^#' "$REPO_DIR/scripts/claude-settings-keys.txt" | grep -vE '^(env|hooks)\.|\*$'
 }
 
-# A schema key appears as key:z.type( or key:()=>z.type(
+# claude doctor reports a known key set to an array, in the step's settings so its neighbors are
+# valid. It takes any value for a few keys, so those are looked for by name in the binary, whose
+# source is compiled.
 claude_schema_has() {
-    grep -qE "[{,]$1:(\(\)=>)?[A-Za-z_\$]+\(" "$tmp/claude-strings"
+    jq --arg key "$1" 'setpath($key | split("."); [[]])' "$tmp/claude-settings" > "$CLAUDE_CODE_SETTINGS"
+    grep -qF "› $1:" <<< "$(claude_invalid_settings)" || grep -aqF "${1##*.}" "$(claude_binary)"
 }
 
 # Each runs in its own subshell, since both steps define status, apply, and other names, and exits
@@ -82,10 +84,9 @@ check_claude_code() {
     else
         fail "the claude-code step writes keys that scripts/claude-settings-keys.txt doesn't list"
     fi
-    # claude doctor skips unknown keys, so look for each in the binary's settings schema
-    strings "$(claude_binary)" > "$tmp/claude-strings" || { fail "couldn't read Claude Code's binary"; return "$errors"; }
+    cp "$CLAUDE_CODE_SETTINGS" "$tmp/claude-settings"
     # shellcheck disable=SC2046 # a list of keys
-    missing_names "of Claude Code's binary" key dotfilesNoSuchClaudeSetting claude_schema_has $(claude_schema_keys)
+    missing_names "by claude doctor and in Claude Code's binary" key dotfilesNoSuchClaudeSetting claude_schema_has $(claude_schema_keys)
     if [ -n "$MISSING" ]; then
         fail "Claude Code's settings schema lacks these keys from scripts/claude-settings-keys.txt:$MISSING"
     else

@@ -33,10 +33,14 @@ merge_fixture '{"worktreeCleanup": {"mode": "custom", "rules": {"worktreeKeepWhe
 assert_eq '{"mode":"custom","rules":{"worktreeAfterDays":30,"worktreeKeepWhen":"tracked-changes","worktreeOnDelete":true,"worktreeOnMerge":true,"worktreeSettledAfterDays":15,"worktreeUnchanged":true}}' \
     "$(jq -cS '.worktreeCleanup' "$settings")" "worktreeCleanup with rules from a newer T3 Code"
 
-# The backup account's provider, set key by key, so a key T3 Code or you add stays
-merge_fixture '{"providerInstances": {"codex_work": {"driver": "codex"}, "claudeBackup": {"enabled": false, "accentColor": "red", "displayName": "Old"}}}'
-assert_eq '{"claudeBackup":{"accentColor":"red","config":{"homePath":"~/.claude-backup"},"displayName":"Claude Backup","driver":"claudeAgent","enabled":false},"codex_work":{"driver":"codex"}}' \
+# The backup account's provider, set key by key, so a key T3 Code or you add stays, and Antigravity's,
+# on unless you turned it off
+merge_fixture '{"providerInstances": {"codex_work": {"driver": "codex"}, "claudeBackup": {"enabled": false, "accentColor": "red", "displayName": "Old"}, "antigravity": {"enabled": false}}}'
+assert_eq '{"antigravity":{"driver":"antigravity","enabled":false},"claudeBackup":{"accentColor":"red","config":{"homePath":"~/.claude-backup"},"displayName":"Claude Backup","driver":"claudeAgent","enabled":false},"codex_work":{"driver":"codex"}}' \
     "$(jq -cS '.providerInstances' "$settings")" "the provider instances after a merge"
+merge_fixture '{}'
+assert_eq '{"driver":"antigravity","enabled":true}' "$(jq -cS '.providerInstances.antigravity' "$settings")" \
+    "the Antigravity provider after a merge"
 
 # Worktrees from origin's tip are never set, as T3 drops the default, so yours stays
 merge_fixture '{}'

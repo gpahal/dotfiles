@@ -162,7 +162,7 @@ _replace_running_app() {
 }
 
 # Casks upgrade-ai-tools updates, which upgrade's general pass leaves to it
-AI_CASKS=(claude t3-code codex)
+AI_CASKS=(claude t3-code codex antigravity-cli antigravity)
 
 # Every installed cask but the AI ones, which can include the app running this session (T3 Code).
 # brew upgrade skips the ones marked auto_updates, nearly all of them; this quits a running one,
@@ -278,7 +278,7 @@ _upgrade_ai_tools_stages() {
         claude update || _stage_failed "claude update" "$?"
     fi
 
-    # codex has no app, so it upgrades even while running
+    # codex and antigravity-cli have no app, so they upgrade even while running
     _upgrade_self_updating_casks upgrade-ai-tools "${AI_CASKS[@]}" || _stage_failed "AI casks" "$?"
 
     # Plugins can add hooks that run as you, so show versions before and after for review.

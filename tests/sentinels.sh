@@ -6,7 +6,7 @@
 # presence a step checks, so the check finds the stub on every machine. A test needing a real one
 # saves its path before sourcing tests/lib.sh.
 SENTINELS="brew apt apt-get add-apt-repository snap systemctl launchctl defaults softwareupdate mas
-osascript curl wget npx npm gh tailscale ufw docker loginctl chsh killall pkill open xdg-open
+osascript curl wget npx npm gh tailscale ufw docker loginctl chsh killall pkill open xdg-open agy
 locale-gen sysctl apparmor_parser rustup ssh-add xcode-select mise claude codex t3 uv bun pnpm ss
 smartctl fwupdmgr fdesetup socketfilterfw notify-send runuser logger nmcli apt-config journalctl
 orb nut-scanner upsc udevadm activateSettings apt-mark lsblk lsappinfo pgrep scutil pbpaste dpkg

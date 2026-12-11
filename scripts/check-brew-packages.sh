@@ -59,7 +59,7 @@ while read -r name os; do
     fi
     if ! tags="$(curl -fsSL --retry 3 "$FORMULA_API/$name.json" | jq -r '.bottle.stable.files // {} | keys[]')"; then
         fail "Couldn't read the formula $name from $FORMULA_API"
-    elif ! printf '%s\n' "$tags" | grep -qxE 'x86_64_linux|all'; then
+    elif ! grep -qxE 'x86_64_linux|all' <<< "$tags"; then
         fail "The formula $name has no x86_64_linux bottle, so Ubuntu would build it. Move it into the Brewfile's if OS.mac? block, or drop it."
     fi
 done < "$tmp/formulae"

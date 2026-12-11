@@ -533,7 +533,7 @@ warn_wifi_needs_login() {
 # snapd labels TPM-backed LUKS ubuntu-<role>-enc; systemd-cryptenroll keeps the label, so a
 # crypttab tpm2-device option also counts. TPM+PIN can't be told apart and isn't warned about.
 disk_needs_passphrase() {
-    lsblk -rno TYPE 2>/dev/null | grep -qx crypt || return 1
+    grep -qx crypt <<< "$(lsblk -rno TYPE 2>/dev/null)" || return 1
     lsblk -rno FSTYPE,LABEL 2>/dev/null |
         awk '$1 == "crypto_LUKS" && $2 !~ /^ubuntu-.*-enc$/ { found = 1 } END { exit !found }' || return 1
     ! grep -qE '^[^#]*tpm2-device=' "$CRYPTTAB" 2>/dev/null

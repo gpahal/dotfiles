@@ -195,13 +195,13 @@ assert_eq "$inode" "$(/bin/ls -i "$merged" | awk '{print $1}')" "inode after a m
 assert_eq list.txt "$(/bin/ls -A "$HOME/merge")" "files after merge_file"
 
 # Lines grep would read as options
-lines="$HOME/lines"
+lines_file="$HOME/lines"
 for line in '-e x' '--' 'plain'; do
-    assert_exit 0 append_line "$line" "$lines"
-    assert_exit 0 append_line "$line" "$lines"
-    assert_exit 0 has_line "$line" "$lines"
+    assert_exit 0 append_line "$line" "$lines_file"
+    assert_exit 0 append_line "$line" "$lines_file"
+    assert_exit 0 has_line "$line" "$lines_file"
 done
-assert_eq "$(printf '%s\n' '-e x' '--' plain)" "$(cat "$lines")" "file after appending each line twice"
+assert_eq "$(printf '%s\n' '-e x' '--' plain)" "$(cat "$lines_file")" "file after appending each line twice"
 
 stub_sudo_exec
 dir="$SANDBOX/etc/example.d"

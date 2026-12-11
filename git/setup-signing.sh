@@ -91,7 +91,7 @@ load_into_agent() {
         echo "  Can't read the key's fingerprint from $PUB." >&2
         return 1
     fi
-    if ssh-add -l 2>/dev/null | grep -qF "$fingerprint"; then
+    if grep -qF "$fingerprint" <<< "$(ssh-add -l 2>/dev/null)"; then
         echo "  The agent already holds $KEY"
         echo "  Agent residency doesn't prove Keychain storage. To restore it after login, run once: ssh-add --apple-use-keychain $KEY"
         return 0

@@ -62,7 +62,7 @@ claude_code_keep_list() {
     # The alias, as /model saves it. Effort is keyed by the full model ID it resolves to.
     CLAUDE_CODE_KEEP=(
         .model '"opus"' "$CLAUDE_CODE_NAME's model (model)"
-        '.modelSettings["claude-opus-5-5"].effortLevel' '"medium"'
+        '.modelSettings["claude-opus-5-5"].effortLevel' '"high"'
         "$CLAUDE_CODE_NAME's claude-opus-5-5 effort (modelSettings.claude-opus-5-5.effortLevel)"
         '.modelSettings["claude-sonnet-5-5"].effortLevel' '"high"'
         "$CLAUDE_CODE_NAME's claude-sonnet-5-5 effort (modelSettings.claude-sonnet-5-5.effortLevel)"

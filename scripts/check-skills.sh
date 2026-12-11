@@ -12,7 +12,7 @@ source "$SCRIPTS_DIR/lib/markdown.sh"
 source "$SCRIPTS_DIR/lib/check.sh"
 
 # Ubuntu's apt yq is a different tool, with another syntax
-if ! yq --version 2>/dev/null | grep -q mikefarah; then
+if ! grep -q mikefarah <<< "$(yq --version 2>/dev/null)"; then
     echo "check-skills.sh needs yq from https://github.com/mikefarah/yq. Install it with: brew install yq" >&2
     exit 1
 fi

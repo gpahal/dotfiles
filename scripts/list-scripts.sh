@@ -10,7 +10,7 @@ git ls-files -z --cached --others --exclude-standard | while IFS= read -r -d '' 
     [ -f "$f" ] || continue
     case "$f" in
         *.sh | */bin/*) ;;
-        *) head -n 1 "$f" | grep -qE '^#!(/usr)?/bin/(env +)?bash\b' || continue ;;
+        *) grep -qE '^#!(/usr)?/bin/(env +)?bash\b' <<< "$(head -n 1 "$f")" || continue ;;
     esac
     printf '%s\0' "$f"
 done

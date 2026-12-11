@@ -1,0 +1,11 @@
+# From the dotfiles ubuntu step: push each process earlyoom ends for memory to ntfy
+[Unit]
+Description=Push to ntfy each process earlyoom ends for memory
+
+[Service]
+ExecStart=/bin/bash %h/.local/share/dotfiles/health-alert/health-alert.sh kills
+Restart=always
+RestartSec=30
+
+[Install]
+WantedBy=default.target

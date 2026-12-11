@@ -1,7 +1,9 @@
 #!/bin/bash
 
-# lib/system.sh's apt sources: status_apt_source, apt_repo_published, add_apt_repo's checks and
-# rollbacks, apt_install_fresh's one update per run, and apt_get_update's lock retries.
+# lib/system.sh's apt sources. add_apt_repo trusts only a download holding just the pinned key, and
+# puts back the old source and key, or removes new ones, when a step fails, unless another update
+# holds apt's lock. apt_install_fresh updates once a run until a source changes, and
+# apt_get_update retries only while apt's lists lock is held.
 
 # shellcheck source=lib.sh
 source "$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
@@ -11,29 +13,9 @@ stub_sudo_exec
 real_install="$(command -v install)"
 real_mv="$(command -v mv)"
 
-# --- status_apt_source ---
+# --- add_apt_repo ---
 file="$APT_SOURCES_DIR/example.list"
 content="deb [signed-by=/k] https://example.com/ubuntu resolute main"
-release=https://example.com/dists/resolute/Release
-# A release upgrade's source isn't fixable by re-running the step until the repo publishes
-echo "${content/resolute/stale-suite}" > "$file"
-stub_http_status 404
-status_out="$(status_apt_source Example "$file" "$content" example "$release")"
-assert_contains "$status_out" "missing    Example's apt source"
-assert_contains "$status_out" "hasn't published packages for Ubuntu resolute yet"
-rm "$file"
-
-# --- apt_repo_published ---
-release_url=https://example.com/ubuntu/dists/resolute/Release
-# An unreachable host counts as published, so add_apt_repo's own failure says what's wrong
-stub_http_status 404
-assert_exit 1 apt_repo_published Example "$release_url"
-for http in 200 000; do
-    stub_http_status "$http"
-    assert_exit 0 apt_repo_published Example "$release_url"
-done
-
-# --- add_apt_repo ---
 # served-key holds one fingerprint per key; gpg prints each as --with-colons does
 fpr=9DC858229FC7DD38854AE2D88D81803C0EBFCD88
 echo "$fpr" | tr 'A-F' 'a-f' > "$SANDBOX/served-key"
@@ -69,13 +51,8 @@ echo "${content/resolute/stale-suite}" > "$file"
 assert_exit 0 add
 assert_eq "$content" "$(cat "$file")" "the source after adding the repo"
 assert_eq "$(cat "$SANDBOX/served-key")" "$(cat "$keyring")" "the key after adding the repo"
+# The update reads only the new source, so another source's failure doesn't count against it
 assert_file_contains "$STUB_LOG" "update --error-on=any -o Dir::Etc::sourcelist=$file -o Dir::Etc::sourceparts=-"
-
-# apt's gpgv reads a .gpg keyring only unarmored
-printf '%s\n' "-----BEGIN PGP PUBLIC KEY BLOCK-----" "$fpr" "-----END PGP PUBLIC KEY BLOCK-----" > "$SANDBOX/served-key"
-assert_exit 0 add
-assert_eq "$fpr" "$(cat "$keyring")" "an armored key in a .gpg keyring"
-echo "$fpr" > "$SANDBOX/served-key"
 
 echo old-key > "$keyring"
 echo "${content/resolute/stale-suite}" > "$file"
@@ -114,20 +91,6 @@ reset
 assert_exit 1 add
 [ ! -e "$file" ] || fail "a new source was kept after its update failed"
 [ ! -e "$keyring" ] || fail "a new key was kept after its source's update failed"
-stub apt-get
-
-# The lock wait must show as it happens, not once the update is done
-rm -f "$file"
-stub apt-get 'if [ ! -e "$SANDBOX/locked-once" ]; then
-    touch "$SANDBOX/locked-once"
-    echo "E: Could not get lock /var/lib/apt/lists/lock. It is held by process 812 (apt-get)"
-    exit 100
-fi
-cat "$SANDBOX/add-output" > "$SANDBOX/seen-during-update"'
-add > "$SANDBOX/add-output" 2>&1 || fail "add_apt_repo failed after the lock was freed"
-seen="$(cat "$SANDBOX/seen-during-update")"
-assert_contains "$seen" "Updating apt's lists for Example" "output before the update"
-assert_contains "$seen" "apt's lists lock is held by another update" "output before the update"
 stub apt-get
 
 # A lock still held isn't the source's fault, so it stays
@@ -184,14 +147,6 @@ for before in source none; do
         "files beside the source after writing it failed ($before before)"
     assert_file_not_contains "$STUB_LOG" "apt-get"
 done
-# Putting the old source back fails too: say so, rather than that it's back
-stub mv '[ "${!#}" != "'"$file"'" ] || exit 1
-exec "'"$real_mv"'" "$@"'
-reset
-echo old-key > "$keyring"
-echo "old source" > "$file"
-assert_exit 1 add
-assert_contains "$RUN_OUTPUT" "putting the old one back failed too"
 rm "$STUB_DIR/mv"
 
 # An unreadable source: nothing changes

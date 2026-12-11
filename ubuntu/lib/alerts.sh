@@ -40,9 +40,23 @@ boot_notice_on() {
     unit_enabled --user dotfiles-boot-notice.service
 }
 
+kill_notice_on() {
+    unit_on --user dotfiles-oom-notice.service
+}
+
+# The out-of-memory notice reads earlyoom's log, in the system journal
+journal_readable() {
+    [ "$(id -u)" -eq 0 ] && return 0
+    case " $(id -Gn) " in
+        *" adm "* | *" systemd-journal "*) ;;
+        *) return 1 ;;
+    esac
+}
+
 HEALTH_ALERT_LABEL="the daily health alert"
 
-# The boot notice is enabled, not started, so it first pushes at the next boot
+# The boot notice is enabled, not started, so it first pushes at the next boot. The out-of-memory
+# notice keeps running its old copy of the script until it restarts.
 configure_health_alerts() {
     local COPIED=false changed
     apply_checkout "$HEALTH_ALERT_LABEL" || return 1
@@ -51,9 +65,9 @@ configure_health_alerts() {
     COPIED=false
     health_unit_files copy_file || return 1
     ! "$COPIED" || changed=true
-    user_manager_reachable "the daily health alert and the boot notice aren't on" || return 0
-    if ! "$changed" && health_units_loaded && health_timer_on && boot_notice_on; then
-        echo "  The daily health alert and the boot notice are already set up."
+    user_manager_reachable "the daily health alert and the boot and out-of-memory notices aren't on" || return 0
+    if ! "$changed" && health_units_loaded && health_timer_on && boot_notice_on && kill_notice_on; then
+        echo "  The daily health alert and the boot and out-of-memory notices are already set up."
         return 0
     fi
     if "$COPIED" || ! health_units_loaded; then
@@ -66,8 +80,14 @@ configure_health_alerts() {
     fi
     health_timer_on || systemctl --user enable --now dotfiles-health.timer || return 1
     boot_notice_on || systemctl --user enable dotfiles-boot-notice.service || return 1
-    echo "  Turned on the daily health alert and the boot notice ($HEALTH_UNIT_DIR). They fail until"
-    echo "  just ntfy-user, through just alerts, points them at this machine's ntfy server."
+    if ! kill_notice_on; then
+        systemctl --user enable --now dotfiles-oom-notice.service || return 1
+    elif "$changed"; then
+        systemctl --user restart dotfiles-oom-notice.service || return 1
+    fi
+    echo "  Turned on the daily health alert and the boot and out-of-memory notices ($HEALTH_UNIT_DIR)."
+    echo "  They push nothing until just ntfy-user, through just alerts, points them at this machine's"
+    echo "  ntfy server."
 }
 
 # The URL and token files are yours, group nut, mode 0640, so the health alerts (you), the UPS
@@ -149,7 +169,7 @@ status_last_run() {
 }
 
 status_health_alerts() {
-    local url_label="Disk, UPS, health, and boot alerts sent to this machine's ntfy server" problem
+    local url_label="Disk, UPS, health, boot, and out-of-memory alerts sent to this machine's ntfy server" problem
     health_alert_files status_file
     health_unit_files status_file
     status_checkout "$HEALTH_ALERT_LABEL"
@@ -158,6 +178,11 @@ status_health_alerts() {
         status_item missing "The health alert's user units in ~/.config/systemd/user: changed since systemd loaded them (re-run the ubuntu step)"
     status_check "Daily health alert to ntfy (dotfiles-health.timer) enabled and active" health_timer_on
     status_check "Boot notice to ntfy (dotfiles-boot-notice.service) enabled" boot_notice_on
+    if journal_readable; then
+        status_check "Out-of-memory notice to ntfy (dotfiles-oom-notice.service) enabled and active" kill_notice_on
+    else
+        status_item missing "Out-of-memory notice to ntfy (dotfiles-oom-notice.service): you can't read earlyoom's log in the system journal; run sudo usermod -aG adm $CURRENT_USER, then log in again"
+    fi
     status_last_run "Daily health alert's last run" dotfiles-health.service
     status_last_run "Boot notice's last run" dotfiles-boot-notice.service
     if [ ! -e "$NTFY_URL_FILE" ]; then

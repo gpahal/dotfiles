@@ -2,7 +2,7 @@
 
 # The macos step's SSH and sleep items: the sshd drop-in that lets in only your key from the
 # tailnet, Remote Login, which stays off until the drop-in is in place, and no idle sleep on the
-# power adapter. test-macos-security.sh covers the step's other items.
+# power adapter. test-macos-security.sh covers the firewall.
 
 # shellcheck source=lib.sh
 source "$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"

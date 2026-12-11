@@ -1,0 +1,403 @@
+#!/bin/bash
+set -euo pipefail
+
+# heavy: run a heavy command when it fits in this machine's heavy budget.
+# The usage below is printed by usage().
+#
+#   heavy [--mem <size>] [--cpus <n>] [--] <command> [arg...]
+#                    wait in line, then run the command and exit with its status
+#   heavy status     list the jobs running and waiting
+#
+#   --mem <size>     memory to reserve, such as 24G or 512M (default: a quarter of the budget)
+#   --cpus <n>       CPUs to reserve (default: a quarter of the machine's)
+#
+# The budget is HEAVY_BUDGET_PERCENT of RAM, less what Docker's containers use, and every CPU. Jobs
+# start in the order they asked. A job is pinned to its CPUs where taskset exists, so nproc and the
+# tools that read it size their workers to the reservation; elsewhere it gets the worker-count
+# variables below. On Linux it runs in a systemd scope in heavy.slice capped at its memory, with no
+# swap, so the kernel kills what goes over. Where systemd can't be reached, as in Codex's sandbox
+# and on macOS, the job still waits its turn but only the caller's own limits cap its memory.
+# heavy inside a heavy job runs the command as it is: the outer job holds the reservation.
+#
+# A job is a directory in $HEAVY_DIR/queue, moved to run/ when it starts, named by a number one
+# above every job's there, which mkdir makes unique. So names sort in arrival order, and with no
+# lock only the oldest waiting job may start. Each job writes the time to beat/<name> every BEAT
+# seconds, and a job whose beat is STALE seconds old is dropped as dead, which a PID can't tell
+# across sandboxes' PID namespaces. /tmp, since it's the one directory every sandbox on the
+# machine shares.
+#
+# HEAVY_DIR, HEAVY_TOTAL_MEM (bytes), HEAVY_TOTAL_CPUS, HEAVY_SLICE, HEAVY_DOCKER_STAT, HEAVY_CGROUP
+# and HEAVY_POLL (seconds) are for the tests.
+
+# heavy.slice's MemoryMax and docker.slice's are the same share
+HEAVY_BUDGET_PERCENT=60
+BEAT=5
+STALE=20
+POLL="${HEAVY_POLL:-0.2}"
+DIR="${HEAVY_DIR:-/tmp/heavy-$(id -u)}"
+SLICE="${HEAVY_SLICE:-heavy.slice}"
+DOCKER_STAT="${HEAVY_DOCKER_STAT:-/sys/fs/cgroup/docker.slice/memory.stat}"
+GIB=1073741824
+
+die() {
+    echo "heavy: $*" >&2
+    exit 2
+}
+
+say() {
+    echo "heavy: $*" >&2
+}
+
+usage() {
+    sed -n 's/^#   //p' "$SELF" >&2
+    exit 2
+}
+
+# 7.4G, or 512M under a GiB
+human() {
+    if [ "$1" -ge "$GIB" ]; then
+        echo "$(($1 / GIB)).$(($1 % GIB * 10 / GIB))G"
+    else
+        echo "$(($1 / 1048576))M"
+    fi
+}
+
+# parse_size <size>: prints bytes; K, M and G are powers of 1024
+parse_size() {
+    local n unit
+    n="$(printf '%s' "$1" | sed -E 's/^([0-9]+)[[:space:]]*([KkMmGg]?)([Ii]?[Bb])?$/\1 \2/')"
+    case "$n" in
+        [0-9]*' '*) ;;
+        *) return 1 ;;
+    esac
+    unit="${n#* }"
+    n="${n%% *}"
+    case "$unit" in
+        [Kk]) echo $((n * 1024)) ;;
+        [Mm]) echo $((n * 1048576)) ;;
+        [Gg]) echo $((n * GIB)) ;;
+        *) echo "$n" ;;
+    esac
+}
+
+total_mem() {
+    local kb
+    if [ -n "${HEAVY_TOTAL_MEM:-}" ]; then
+        echo "$HEAVY_TOTAL_MEM"
+    elif [ -r /proc/meminfo ]; then
+        kb="$(awk '$1 == "MemTotal:" { print $2 }' /proc/meminfo)"
+        echo $((kb * 1024))
+    else
+        sysctl -n hw.memsize
+    fi
+}
+
+total_cpus() {
+    echo "${HEAVY_TOTAL_CPUS:-$(getconf _NPROCESSORS_ONLN)}"
+}
+
+# What can't be reclaimed: a container's file cache goes when a job needs the memory
+docker_mem() {
+    [ -r "$DOCKER_STAT" ] || { echo 0; return; }
+    awk '$1 == "anon" || $1 == "shmem" { sum += $2 } END { print sum + 0 }' "$DOCKER_STAT"
+}
+
+now() {
+    date +%s
+}
+
+# read_job <job dir>: sets JOB_MEM, JOB_CPUS, JOB_SINCE, JOB_CPULIST and JOB_CMD from its job file;
+# fails for a job that hasn't written one yet. No forks, since every waiting job reads them all.
+read_job() {
+    local key value
+    JOB_MEM="" JOB_CPUS="" JOB_SINCE=0 JOB_CPULIST="" JOB_CMD=""
+    [ -r "$1/job" ] || return 1
+    while IFS='=' read -r key value; do
+        case "$key" in
+            mem) JOB_MEM="$value" ;;
+            cpus) JOB_CPUS="$value" ;;
+            since) JOB_SINCE="$value" ;;
+            cpulist) JOB_CPULIST="$value" ;;
+            cmd) JOB_CMD="$value" ;;
+        esac
+    done < "$1/job"
+    [ -n "$JOB_MEM" ] && [ -n "$JOB_CPUS" ]
+}
+
+# Removes the jobs whose beat stopped. A job killed before its first beat has none, so it goes
+# once its directory is a minute or two old.
+reap() {
+    local entry name beat t
+    t="$(now)"
+    for entry in "$DIR"/queue/* "$DIR"/run/*; do
+        [ -d "$entry" ] || continue
+        name="${entry##*/}"
+        beat=""
+        { read -r beat < "$DIR/beat/$name"; } 2>/dev/null || true
+        case "$beat" in
+            '' | *[!0-9]*) [ -n "$(find "$entry" -maxdepth 0 -mmin +1 2>/dev/null)" ] || continue ;;
+            *) [ $((t - beat)) -gt "$STALE" ] || continue ;;
+        esac
+        rm -rf "$entry" "$DIR/beat/$name"
+    done
+}
+
+# Sets RUN_MEM, RUN_CPUS, RUN_COUNT and RUN_CPULIST (space-separated, with a space at each end)
+running() {
+    local entry
+    RUN_MEM=0 RUN_CPUS=0 RUN_COUNT=0 RUN_CPULIST=" "
+    for entry in "$DIR"/run/*; do
+        read_job "$entry" || continue
+        RUN_COUNT=$((RUN_COUNT + 1))
+        RUN_MEM=$((RUN_MEM + JOB_MEM))
+        RUN_CPUS=$((RUN_CPUS + JOB_CPUS))
+        RUN_CPULIST="$RUN_CPULIST${JOB_CPULIST//,/ } "
+    done
+}
+
+# Sets QUEUE_HEAD to the oldest waiting job's name; names sort in arrival order
+queue_head() {
+    local entry
+    QUEUE_HEAD=""
+    for entry in "$DIR"/queue/*; do
+        [ -d "$entry" ] || continue
+        QUEUE_HEAD="${entry##*/}"
+        return
+    done
+}
+
+queue_position() {
+    local entry ahead=0
+    for entry in "$DIR"/queue/*; do
+        [ -d "$entry" ] || continue
+        [ "${entry##*/}" != "$1" ] || break
+        ahead=$((ahead + 1))
+    done
+    echo "$ahead"
+}
+
+# Joins the line: sets NAME to a new job directory in queue/, one above the highest there or
+# running. mkdir fails for all but one of the jobs that pick the same number, and the rest pick
+# again.
+enqueue() {
+    local entry last
+    while :; do
+        last=0
+        for entry in "$DIR"/queue/* "$DIR"/run/*; do
+            [ -d "$entry" ] || continue
+            entry="${entry##*/}"
+            [ "$((10#$entry))" -le "$last" ] || last="$((10#$entry))"
+        done
+        NAME="$(printf '%010d' $((last + 1)))"
+        ! mkdir "$DIR/queue/$NAME" 2>/dev/null || break
+    done
+    now > "$DIR/beat/$NAME"
+    printf 'mem=%s\ncpus=%s\nsince=%s\ncmd=%s\n' "$mem" "$cpus" "$(now)" "$CMD" > "$DIR/queue/$NAME/job"
+}
+
+# free_cpus <n>: prints the n lowest CPUs no running job holds, comma-separated; fails when fewer
+# are free
+free_cpus() {
+    local cpu=0 list="" count=0
+    while [ "$cpu" -lt "$TOTAL_CPUS" ] && [ "$count" -lt "$1" ]; do
+        case "$RUN_CPULIST" in
+            *" $cpu "*) ;;
+            *)
+                list="${list:+$list,}$cpu"
+                count=$((count + 1))
+                ;;
+        esac
+        cpu=$((cpu + 1))
+    done
+    [ "$count" -eq "$1" ] && echo "$list"
+}
+
+show_status() {
+    local entry state t printed=false
+    [ ! -d "$DIR" ] || reap
+    running
+    t="$(now)"
+    echo "Budget: $(human "$BUDGET") and $TOTAL_CPUS CPUs. Reserved: $(human "$RUN_MEM") and $RUN_CPUS CPUs. Docker's containers: $(human "$(docker_mem)")."
+    for state in run queue; do
+        for entry in "$DIR/$state"/*; do
+            read_job "$entry" || continue
+            printed=true
+            printf '%-8s %6s %3s CPUs %5ss  %s\n' "$([ "$state" == run ] && echo running || echo waiting)" \
+                "$(human "$JOB_MEM")" "$JOB_CPUS" "$((t - JOB_SINCE))" "$JOB_CMD"
+        done
+    done
+    "$printed" || echo "No jobs."
+}
+
+# The worker counts tools read, for where nothing pins the job, left alone when already set
+export_hints() {
+    local var
+    for var in CARGO_BUILD_JOBS OMP_NUM_THREADS OPENBLAS_NUM_THREADS MKL_NUM_THREADS NUMEXPR_NUM_THREADS \
+        RAYON_NUM_THREADS GOMAXPROCS PYTEST_XDIST_AUTO_NUM_WORKERS CMAKE_BUILD_PARALLEL_LEVEL \
+        CTEST_PARALLEL_LEVEL; do
+        [ -n "${!var:-}" ] || export "$var=$1"
+    done
+}
+
+# The process's own cgroup directory, or nothing off cgroup v2
+own_cgroup() {
+    local path
+    [ -z "${HEAVY_CGROUP:-}" ] || { echo "$HEAVY_CGROUP"; return; }
+    path="$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null)" || return 0
+    [ -z "$path" ] || echo "/sys/fs/cgroup$path"
+}
+
+# run_job <name> <mem> <cpus> <capped> <command...>: the admitted job, in its scope when capped is
+# true. Runs the command as a child, to drop the job and say why the kernel killed it after.
+run_job() {
+    local name="$1" mem="$2" cpus="$3" capped="$4" status=0 cgroup kills=0
+    shift 4
+    trap 'rm -rf "$DIR/run/$name" "$DIR/beat/$name"' EXIT
+    trap 'exit 129' HUP
+    trap 'exit 130' INT
+    trap 'exit 143' TERM
+    export HEAVY_JOB="$name" HEAVY_MEM="$mem" HEAVY_CPUS="$cpus"
+    export_hints "$cpus"
+    "$@" || status=$?
+    if "$capped"; then
+        cgroup="$(own_cgroup)"
+        kills="$(awk '$1 == "oom_kill" { print $2 }' "$cgroup/memory.events" 2>/dev/null)" || kills=0
+        [ "${kills:-0}" -eq 0 ] ||
+            say "the kernel killed $kills of this job's processes for memory: it reserved $(human "$mem"). Rerun it with a larger --mem, or shrink it."
+    elif [ "$status" -eq 137 ]; then
+        say "the job was killed, which is what running out of memory looks like. systemd wasn't reachable, so only the caller's own limits capped it."
+    fi
+    exit "$status"
+}
+
+SELF="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)/${BASH_SOURCE[0]##*/}"
+
+if [ "${1:-}" == __run ]; then
+    shift
+    run_job "$@"
+fi
+
+mem="" cpus=""
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --mem | --cpus)
+            [ $# -ge 2 ] || die "$1 needs a value"
+            if [ "$1" == --mem ]; then mem="$2"; else cpus="$2"; fi
+            shift 2
+            ;;
+        --mem=*) mem="${1#*=}"; shift ;;
+        --cpus=*) cpus="${1#*=}"; shift ;;
+        -h | --help) usage ;;
+        --) shift; break ;;
+        -*) die "unknown option $1; heavy --help lists them" ;;
+        *) break ;;
+    esac
+done
+[ $# -gt 0 ] || usage
+
+TOTAL_CPUS="$(total_cpus)"
+BUDGET=$(($(total_mem) * HEAVY_BUDGET_PERCENT / 100))
+
+if [ "$1" == status ] && [ $# -eq 1 ]; then
+    show_status
+    exit 0
+fi
+
+# The outer job holds the reservation, and a second one would wait on it forever
+[ -z "${HEAVY_JOB:-}" ] || exec "$@"
+
+if [ -n "$mem" ]; then
+    mem="$(parse_size "$mem")" || die "--mem takes a whole number with K, M or G, such as 24G"
+else
+    mem=$((BUDGET / 4))
+fi
+if [ -n "$cpus" ]; then
+    case "$cpus" in '' | *[!0-9]* | 0) die "--cpus takes a whole number of CPUs" ;; esac
+else
+    cpus=$((TOTAL_CPUS / 4))
+    [ "$cpus" -ge 1 ] || cpus=1
+fi
+[ "$mem" -gt 0 ] || die "--mem must be more than 0"
+[ "$mem" -le "$BUDGET" ] ||
+    die "--mem $(human "$mem") is more than the whole heavy budget, $(human "$BUDGET"), so the job could never start"
+[ "$cpus" -le "$TOTAL_CPUS" ] || die "--cpus $cpus is more than this machine's $TOTAL_CPUS CPUs"
+
+# Another user's directory or link at our name in /tmp could feed us jobs or take our files
+mkdir -m 700 "$DIR" 2>/dev/null || true
+{ [ -d "$DIR" ] && [ ! -L "$DIR" ] && [ -O "$DIR" ]; } || die "$DIR isn't a directory of yours"
+mkdir -p "$DIR/queue" "$DIR/run" "$DIR/beat"
+
+CMD="$(printf '%s ' "$@" | tr '\n' ' ' | cut -c 1-120)"
+NAME=""
+trap '[ -z "$NAME" ] || rm -rf "$DIR/queue/$NAME" "$DIR/run/$NAME" "$DIR/beat/$NAME"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+enqueue
+
+# The beat outlives the exec below, which keeps this PID, and stops with the job or its directory.
+# No inherited stdout: a caller reading the job's output would wait on it. NAME is read each time,
+# since a job dropped as dead after a long stall joins the line again under a new one.
+beat() {
+    trap '' HUP INT TERM
+    local name="$1"
+    while kill -0 $$ 2>/dev/null && { [ -d "$DIR/queue/$name" ] || [ -d "$DIR/run/$name" ]; }; do
+        now > "$DIR/beat/$name.tmp" && mv "$DIR/beat/$name.tmp" "$DIR/beat/$name"
+        sleep "$BEAT"
+    done
+    rm -f "$DIR/beat/$name" "$DIR/beat/$name.tmp"
+}
+beat "$NAME" < /dev/null > /dev/null 2>&1 &
+
+# The oldest job is the only one that may start, so the rest poll fast to take their turn as soon
+# as it does: a poll forks only its sleep until the job is the oldest. Dead jobs are dropped once a
+# second.
+cpulist="" reaped=-1 said=-28
+SECONDS=0
+while :; do
+    if [ "$SECONDS" -ne "$reaped" ]; then
+        reap
+        reaped="$SECONDS"
+        if [ ! -d "$DIR/queue/$NAME" ]; then
+            enqueue
+            beat "$NAME" < /dev/null > /dev/null 2>&1 &
+        fi
+    fi
+    queue_head
+    if [ "$QUEUE_HEAD" == "$NAME" ]; then
+        running
+        if [ $((RUN_MEM + mem + $(docker_mem))) -le "$BUDGET" ] && cpulist="$(free_cpus "$cpus")"; then
+            break
+        fi
+    fi
+    # First after 2 seconds, since most waits are for a turn that comes at once
+    if [ $((SECONDS - said)) -ge 30 ]; then
+        running
+        say "waiting for $(human "$mem") and $cpus CPUs: $RUN_COUNT running, $(queue_position "$NAME") ahead in line (heavy status lists them)"
+        said="$SECONDS"
+    fi
+    sleep "$POLL"
+done
+
+echo "cpulist=$cpulist" >> "$DIR/queue/$NAME/job"
+mv "$DIR/queue/$NAME" "$DIR/run/$NAME"
+trap - EXIT
+
+# Unpinned where the CPUs aren't all this process's to use, as under a cpuset
+pin=()
+if command -v taskset > /dev/null 2>&1 && taskset -c "$cpulist" true 2> /dev/null; then
+    pin=(taskset -c "$cpulist")
+fi
+capped=false
+if command -v systemd-run > /dev/null 2>&1; then
+    # OOMPolicy=continue: systemd's default stops the scope on a kill, ending the job before it can
+    # say why
+    scope=(systemd-run --user --scope --quiet --collect "--slice=$SLICE" -p "MemoryMax=$mem" -p MemorySwapMax=0
+        -p OOMPolicy=continue)
+    if "${scope[@]}" -- true 2> /dev/null; then
+        capped=true
+        exec "${scope[@]}" -- ${pin[@]+"${pin[@]}"} "$SELF" __run "$NAME" "$mem" "$cpus" true "$@"
+    fi
+    say "systemd can't be reached from here, as in a sandbox, so this job's memory counts against your session's cap, not the heavy budget. If it needs more, rerun it outside the sandbox."
+fi
+exec ${pin[@]+"${pin[@]}"} "$SELF" __run "$NAME" "$mem" "$cpus" "$capped" "$@"

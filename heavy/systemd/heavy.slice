@@ -1,0 +1,12 @@
+# From the dotfiles heavy step: the jobs heavy runs, capped together
+[Unit]
+Description=Jobs run through heavy
+
+[Slice]
+# The share of RAM heavy counts as its budget
+MemoryMax=60%
+# Over the cap means a quick kill, not swapping until the machine stalls
+MemorySwapMax=0
+# Below the desktop when CPUs or the disk are short
+CPUWeight=50
+IOWeight=50

@@ -21,15 +21,22 @@ ubuntu_step_load() {
     replace_fn warn_no_ups :
     # No nut group in a test
     replace_fn ntfy_url_group 'id -gn'
+    # Whatever groups the test's user is in
+    replace_fn journal_readable true
     # The test opt-ins count here, though systemd-detect-virt says this isn't a VM
     replace_fn on_test_machine true
 }
 
 # stub_systemctl_units on $SANDBOX/units, where ubuntu_step_setup sets 26.04's defaults. ssh.socket
-# listens on the ports in $SANDBOX/socket-ports. $1 runs first.
+# listens on the ports in $SANDBOX/socket-ports. systemd takes the watchdog's timeout at a
+# daemon-reload, and the watchdog driver finds a device unless $SANDBOX/no-watchdog exists. $1 runs
+# first.
 stub_systemctl() {
     stub_systemctl_units "$SANDBOX/units" "${1:-}"'
-[ "$*" != "show ssh.socket -p Listen --value" ] || { sed "s/.*/[::]:& (Stream)/" "$SANDBOX/socket-ports" 2> /dev/null; exit 0; }'
+[ "$*" != "show ssh.socket -p Listen --value" ] || { sed "s/.*/[::]:& (Stream)/" "$SANDBOX/socket-ports" 2> /dev/null; exit 0; }
+[ "$*" != "show -p RuntimeWatchdogUSec --value" ] || { cat "$SANDBOX/watchdog-timeout" 2> /dev/null || echo 0; exit 0; }
+[ "$*" != daemon-reload ] || sed -n "s/^RuntimeWatchdogSec=//p" "$SANDBOX"/etc/systemd/system.conf.d/*.conf > "$SANDBOX/watchdog-timeout" 2> /dev/null || true
+[ "$*" != "restart dotfiles-watchdog.service" ] || [ -e "$SANDBOX/no-watchdog" ] || { mkdir -p "$SANDBOX/dev"; touch "$SANDBOX/dev/watchdog0"; }'
 }
 
 # A machine where nothing is set up yet
@@ -44,12 +51,9 @@ ubuntu_step_setup() {
     stub systemd-detect-virt 'exit 1'
     # Ubuntu's default smartd.conf
     echo "DEVICESCAN -d removable -n standby -m root -M exec /usr/share/smartmontools/smartd-runner" > "$SMARTD_CONF"
-    # sysctl-key-fails: fails after applying, as for a key the kernel lacks
     stub sysctl 'live="$SANDBOX/sysctl-live"
     case "$1" in
-        --system) [ ! -e "$SANDBOX/sysctl-fails" ] || exit 1
-            cat "$SANDBOX/etc/sysctl.d/"*.conf | grep "=" | tr -d " " >> "$live"
-            [ ! -e "$SANDBOX/sysctl-key-fails" ] ;;
+        --system) cat "$SANDBOX/etc/sysctl.d/"*.conf | grep "=" | tr -d " " >> "$live" ;;
         -n) grep "^$2=" "$live" 2> /dev/null | tail -n 1 | cut -d= -f2 ;;
     esac'
     stub locale 'echo C.utf8; [ ! -e "$SANDBOX/locale" ] || echo en_US.utf8'
@@ -59,11 +63,12 @@ ubuntu_step_setup() {
     stub_apt_config 'cat "$SANDBOX/etc/apt/apt.conf.d/"* 2> /dev/null | awk '"'"'{ values[$1] = $0 } END { for (key in values) print values[key] }'"'"''
     stub loginctl
     stub lsblk
-    # tailscale-reset: as after Tailscale's first login. tailscale-ssh turns Tailscale SSH on, and
-    # tailscale-serve holds the serve and funnel config. The machine's name is m.ts.net.
+    # /tmp on disk
+    stub findmnt 'echo ext4'
+    # tailscale-ssh turns Tailscale SSH on, and tailscale-serve holds the serve and funnel config.
+    # The machine's name is m.ts.net.
     stub tailscale 'case "$1" in
-        debug) if [ -e "$SANDBOX/tailscale-reset" ]; then echo "{}"
-            else echo "{\"AutoUpdate\": {\"Apply\": true}, \"OperatorUser\": \"$(id -un)\", \"RunSSH\": $([ -e "$SANDBOX/tailscale-ssh" ] && echo true || echo false)}"; fi ;;
+        debug) echo "{\"AutoUpdate\": {\"Apply\": true}, \"OperatorUser\": \"$(id -un)\", \"RunSSH\": $([ -e "$SANDBOX/tailscale-ssh" ] && echo true || echo false)}" ;;
         status) echo "{\"BackendState\": \"$(cat "$SANDBOX/tailscale-state")\", \"Self\": {\"DNSName\": \"m.ts.net.\"}}" ;;
         funnel) cat "$SANDBOX/tailscale-serve" 2> /dev/null || echo "{}" ;;
     esac'

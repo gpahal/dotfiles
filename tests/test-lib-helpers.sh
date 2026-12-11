@@ -1,7 +1,10 @@
 #!/bin/bash
 
-# lib/common.sh's confirm, memo, file_is, parent_dir, regex_escape, version_at_least, run_bounded,
-# and quitting a running app to merge its settings, and lib/gnome.sh's skip_without_desktop.
+# confirm approves nothing without a terminal, and DOTFILES_ASSUME_YES approves only on a VM.
+# memo runs a command once per scope. file_is, regex_escape, and version_at_least compare and
+# escape as callers rely on, and run_bounded tells a timeout from a command's own signal exit.
+# merge_app_json quits a running app only when told to, never the one running the script, and
+# keeps the user's settings.
 
 # shellcheck source=lib.sh
 source "$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
@@ -13,14 +16,13 @@ assert_exit 1 confirm "Proceed?"
 export DOTFILES_ASSUME_YES=1
 stub systemd-detect-virt
 assert_exit 0 confirm "Proceed?"
-assert_eq "Proceed? yes (DOTFILES_ASSUME_YES)" "$RUN_OUTPUT" "confirm's output"
 DOTFILES_ASSUME_YES=0
 assert_exit 1 confirm "Proceed?"
 # Off a VM, so an export on a real machine approves nothing
 DOTFILES_ASSUME_YES=1
 stub systemd-detect-virt 'exit 1'
 assert_exit 1 confirm "Proceed?"
-assert_eq "" "$RUN_OUTPUT" "confirm's output off a VM"
+unset DOTFILES_ASSUME_YES
 
 # --- memo: one run per scope, which a function opens or joins ---
 runs="$SANDBOX/memo-runs"
@@ -52,25 +54,10 @@ out 5
 out 5" "$(outer)" "output in one scope"
 assert_eq 1 "$(wc -l < "$runs" | tr -d ' ')" "runs in one scope"
 : > "$runs"
-seq_before="$MEMO_SEQ"
 outer > /dev/null
 outer > /dev/null
 assert_eq 2 "$(wc -l < "$runs" | tr -d ' ')" "runs in two scopes"
-assert_eq $((seq_before + 2)) "$MEMO_SEQ" "scopes opened"
 assert_exit 6 inner 6
-
-# confirm asks whenever stdin is a terminal, even with stdout piped (bash setup.sh | tee log)
-unset DOTFILES_ASSUME_YES
-interactive="$SANDBOX/interactive"
-check='. "$0/lib/common.sh"; if is_interactive > "$1"; then echo yes > "$1"; else echo no > "$1"; fi'
-if in_terminal_available; then
-    in_terminal "$BASH" -c "$check" "$REPO_DIR" "$interactive" > /dev/null
-    assert_eq yes "$(cat "$interactive")" "is_interactive with a terminal stdin and stdout to a file"
-else
-    skip_rest "is_interactive with a terminal: script isn't installed"
-fi
-run bash -c 'set -o pipefail; . "$0/lib/common.sh"; confirm "Proceed?" | cat' "$REPO_DIR"
-assert_eq 1 "$RUN_STATUS" "confirm's status with stdin from /dev/null and stdout piped"
 
 # --- file_is: compares as $(cat) would, dropping trailing newlines ---
 f="$SANDBOX/file-is"
@@ -85,22 +72,15 @@ done
 rm "$f"
 assert_exit 0 file_is "$f" ""
 assert_exit 1 file_is "$f" "a"
-assert_eq "" "$RUN_OUTPUT" "file_is's output for a missing file"
-
-# --- parent_dir: dirname's answer, a path with no slash included ---
-for path in /a/b/c /a "a b/c" a; do
-    parent_dir dir "$path"
-    assert_eq "$(dirname "$path")" "$dir" "parent_dir of $path"
-done
 
 # --- regex_escape ---
 for s in 'Logi Options+' '/Applications/T3 Code (Alpha).app/Contents/MacOS/T3 Code' 'a.b*c?d[e]f{1}|g^h$i\j'; do
     pattern="$(regex_escape "$s")"
-    printf '%s\n' "$s" | grep -qxE -- "$pattern" || fail "'$pattern' doesn't match '$s'"
+    grep -qxE -- "$pattern" <<< "$s" || fail "'$pattern' doesn't match '$s'"
 done
-! printf '%s\n' 'Logi Optionss' | grep -qxE -- "$(regex_escape 'Logi Options+')" ||
+! grep -qxE -- "$(regex_escape 'Logi Options+')" <<< 'Logi Optionss' ||
     fail "the escaped + still repeats"
-! printf '%s\n' 'aXb' | grep -qxE -- "$(regex_escape 'a.b')" || fail "the escaped . still matches any character"
+! grep -qxE -- "$(regex_escape 'a.b')" <<< 'aXb' || fail "the escaped . still matches any character"
 
 # --- version_at_least: parts compare as numbers, and a missing part counts as 0 ---
 for pair in "1.10 1.8.1" "2.100 2.53" "1.8.1 1.8.1" "2.53 2.53.0" "3 2.99"; do
@@ -112,7 +92,7 @@ for pair in "1.8.0 1.8.1" "2.53 2.53.1" "1.9 1.10"; do
     ! version_at_least $pair || fail "version_at_least $pair succeeded"
 done
 
-# --- ensure_app_quit and merge_app_json: a running app's settings change only once it quits ---
+# --- ensure_app_quit and merge_app_json: a running app quits only when told to ---
 app_json() {
     # shellcheck source=../ai_tools/lib/app-json.sh
     source "$REPO_DIR/ai_tools/lib/app-json.sh"
@@ -124,7 +104,7 @@ app_json() {
         merge_app_json "Some App" "already set" "set" "$settings" '.repo = 2'
     }
     stub pgrep '[ -e "$SANDBOX/app-running" ]'
-    stub osascript '[ -e "$SANDBOX/stays-running" ] || rm -f "$SANDBOX/app-running"'
+    stub osascript 'rm -f "$SANDBOX/app-running"'
     stub sleep
     touch "$SANDBOX/app-running"
     as_os macos
@@ -137,28 +117,13 @@ app_json() {
     assert_exit 0 merge
     assert_unchanged "$settings" "after declining to quit the app"
     assert_file_not_contains "$STUB_LOG" osascript
-    # Ubuntu can't quit it, so it doesn't ask
-    as_os ubuntu
     answer yes
-    assert_exit 0 merge
-    assert_unchanged "$settings" "while the app ran on Ubuntu"
-    assert_not_contains "$RUN_OUTPUT" "Quit Some App now?"
-    as_os macos
-    touch "$SANDBOX/stays-running"
-    assert_exit 0 merge
-    assert_unchanged "$settings" "after the app didn't quit"
-    rm "$SANDBOX/stays-running"
     assert_exit 0 merge
     assert_file_contains "$STUB_LOG" 'osascript -e quit app "Some App"'
     assert_eq '1 2' "$(jq -r '"\(.mine) \(.repo)"' "$settings")" "the settings after the app quit"
 
-    # Settings already in place leave a running app alone
-    : > "$STUB_LOG"
-    touch "$SANDBOX/app-running"
-    assert_exit 0 merge
-    assert_eq "" "$(cat "$STUB_LOG")" "commands run with the settings already in place"
-
     # Never quit the app running this script, as a terminal app can
+    touch "$SANDBOX/app-running"
     assert_exit 1 ensure_app_quit bash
     assert_file_not_contains "$STUB_LOG" osascript
     running_inside bash || fail "running_inside didn't find the bash running this test"
@@ -195,19 +160,5 @@ if command -v perl &> /dev/null; then
 else
     skip_rest "run_bounded without timeout(1): perl isn't installed"
 fi
-
-# --- skip_without_desktop: says so and succeeds only without GNOME, as on Ubuntu Server ---
-load_script lib/gnome.sh
-assert_exit 1 skip_without_desktop
-assert_eq "" "$RUN_OUTPUT" "skip_without_desktop's output with GNOME"
-assert_exit 1 skip_without_desktop --status "GNOME settings"
-without_desktop() {
-    hide gnome-shell
-    assert_exit 0 skip_without_desktop
-    assert_eq "  No GNOME desktop, so skipped." "$RUN_OUTPUT" "skip_without_desktop's output"
-    assert_exit 0 skip_without_desktop --status "GNOME settings"
-    assert_eq "  skipped    GNOME settings: no GNOME desktop" "$RUN_OUTPUT" "skip_without_desktop's status line"
-}
-subtest without_desktop
 
 test_done

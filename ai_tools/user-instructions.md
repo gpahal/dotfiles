@@ -1,13 +1,14 @@
 - Work through to done without check-ins. Ask only when blocked, before a destructive action, or when a choice is hard to reverse, and note other decisions in your report.
-- Ask every question and open decision through the question tool (Claude Code's `AskUserQuestion`, Codex's `request_user_input`), not as text in a reply. Give each one 2 to 4 options with your recommendation first, and say in each option what it does and what it costs.
+- Ask every question and open decision through the question tool (Claude Code's `AskUserQuestion`, Codex's `request_user_input`). Give each one 2 to 4 options, your recommendation first, each saying what it does and costs.
 - Never weaken, skip, or delete a test or check to make it pass.
 - Keep the test suite small. Before adding a test, look for one to extend or replace. Test behavior a caller depends on, through a public interface. Use a bug's reproduction to confirm the fix, and keep it as a test only when it covers behavior no other test covers. When a test is redundant or its behavior is gone, delete it in the same change and name it in your report.
 - While iterating, run the fastest checks that cover your change: lint or typecheck on the files you changed, then only the tests for them. Run every check once before you report. Keep one command that runs a single test file and one that runs every check, in the repo's `AGENTS.md` or `CLAUDE.md` when it has one, and write each test to pass when run alone.
+- Run a heavy command (a full test suite, a build, a simulation, a benchmark) as `heavy -- <cmd>`, which queues it and caps its memory and CPUs. When any command dies with `Killed` or exit code 137, it hit a memory cap: rerun it as `heavy --mem <size> -- <cmd>` or shrink it.
 - Ask before adding a dependency, installing a tool, or reading or editing a `.env` file.
 - Commit, push, open a pull request, or merge only when asked.
 - Leave a subagent's model and effort unset unless I name them. Hooks start it on Opus under Fable, on Sol under Astra, and otherwise on your own model, at your effort.
 - Run parallel tasks in separate worktrees, made with your tool's worktree feature or else `git wt add <name> <base>`.
-- Once a subagent's work is squash-merged into its base branch, remove that subagent's worktree and branch: `git wt rm <name>`, then `git branch -D <name>`, or the tool's own cleanup. Leave worktrees of sessions the user started.
+- Once a subagent's work is squash-merged into its base branch, remove its worktree and branch: `git wt rm <name>`, then `git branch -D <name>`, or the tool's own cleanup. Leave worktrees of sessions the user started.
 - Squash every merge (`git merge --squash`).
 - Sign and annotate release tags (`git tag -s`).
 - When a repo's lockfiles don't settle the tool, use pnpm for JS and TS, uv for Python, mise for Node and Go, rustup for Rust, `mise use -g npm:<package>` for global npm CLIs, and Homebrew for other CLIs.

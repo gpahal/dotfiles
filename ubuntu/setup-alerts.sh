@@ -22,11 +22,12 @@ source "$DOTFILES_DIR/ntfy/lib/client.sh"
 
 usage() {
     echo "Usage: bash ubuntu/setup-alerts.sh [--test] (or: just alerts [test])"
-    echo "Points the four alerts, smartd's disk warnings, the UPS's events, the daily health alert,"
-    echo "and the boot notice, at this machine's ntfy server ($NTFY_ALERTS_URL). It saves the URL"
-    echo "and this machine's token, from the client config just ntfy-user writes, in files only you,"
-    echo "nut, and root can read, shows how to subscribe on Android, and sends a test push. --test runs"
-    echo "the disk warning hook and the UPS notifier with test events. Ubuntu only."
+    echo "Points the five alerts, smartd's disk warnings, the UPS's events, the daily health alert,"
+    echo "the boot notice, and the out-of-memory notice, at this machine's ntfy server"
+    echo "($NTFY_ALERTS_URL). It saves the URL and this machine's token, from the client config"
+    echo "just ntfy-user writes, in files only you, nut, and root can read, shows how to subscribe on"
+    echo "Android, and sends a test push. --test runs the disk warning hook and the UPS notifier with"
+    echo "test events. Ubuntu only."
 }
 
 current_url() {
@@ -63,7 +64,7 @@ show_subscribe_steps() {
 
 send_test_push() {
     ntfy_push "$NTFY_ALERTS_URL" "Alerts from $(hostname)" \
-        "Disk warnings, UPS events, the daily health alert, and the boot notice from $(hostname) will arrive here." \
+        "Disk warnings, UPS events, the daily health alert, and the boot and out-of-memory notices from $(hostname) will arrive here." \
         "Tags: white_check_mark"
 }
 
@@ -134,7 +135,7 @@ main() {
     # The phone reaches the server through Tailscale Funnel
     base="$(ntfy_public_url)" || base=""
     [ -x "$SMARTD_HOOK" ] || echo "The warning hook isn't installed yet; bash setup.sh ubuntu installs it."
-    echo "Disk, UPS, health, and boot alerts ($NTFY_URL_FILE and $NTFY_TOKEN_FILE):"
+    echo "Disk, UPS, health, boot, and out-of-memory alerts ($NTFY_URL_FILE and $NTFY_TOKEN_FILE):"
     if saved "$token"; then
         echo "  Already sent to $NTFY_ALERTS_URL. just alerts test sends test events."
         [ -z "$base" ] || show_subscribe_steps "$base"

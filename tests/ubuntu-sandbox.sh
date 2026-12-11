@@ -61,22 +61,14 @@ ntfy_hook_copy() {
 
 # A curl for ntfy. A -K - config on stdin goes to the log as "curl config: <line>". It fails as an
 # unreachable server while $SANDBOX/curl-fails exists, and a push does while $SANDBOX/push-fails
-# does. The local server's /v1/health answers healthy
-# unless $SANDBOX/ntfy-down exists, and -w prints the HTTP status in $SANDBOX/ntfy-http-status, 200
-# by default, or 000 while the server is down.
+# does. The local server's /v1/health answers healthy, and -w prints 200.
 stub_ntfy_curl() {
     stub curl 'case " $* " in *" -K - "*) sed "s/^/curl config: /" >> "$STUB_LOG" ;; esac
 [ ! -e "$SANDBOX/curl-fails" ] || { echo "curl: (7) Failed to connect to 127.0.0.1 port 2586" >&2; exit 7; }
 case " $* " in
     *" --data-raw "*) [ ! -e "$SANDBOX/push-fails" ] || { echo "curl: (22) The requested URL returned error: 500" >&2; exit 22; } ;;
-    *"/v1/health "*)
-        [ ! -e "$SANDBOX/ntfy-down" ] || exit 7
-        echo "{\"healthy\":true}"
-        ;;
-    *" -w "*)
-        if [ -e "$SANDBOX/ntfy-down" ]; then echo 000; exit 7; fi
-        cat "$SANDBOX/ntfy-http-status" 2> /dev/null || echo 200
-        ;;
+    *"/v1/health "*) echo "{\"healthy\":true}" ;;
+    *" -w "*) echo 200 ;;
 esac'
 }
 

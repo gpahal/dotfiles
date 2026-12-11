@@ -109,22 +109,39 @@ scratch() {
     /bin/rm -rf "$dir"
 }
 
+# _agent_session <command> [arg...]: runs an agent's CLI. Where a systemd user manager runs, as on
+# Ubuntu, it starts in a scope under app-t3code.slice, the slice T3 Code runs its agents in, so the
+# memory cap the heavy step sets there covers agent sessions wherever they start. An empty scope
+# goes first, so the CLI still starts where the manager can't be reached.
+_agent_session() {
+    local scope=(systemd-run --user --scope --quiet --collect --slice=app-t3code-terminal.slice --)
+    if (( $+commands[systemd-run] )) && $scope true &>/dev/null; then
+        $scope "$@"
+    else
+        command "$@"
+    fi
+}
+
+codex() {
+    _agent_session codex "$@"
+}
+
 # claude runs the account claude-use chose, and claude-main and claude-backup run one for a session.
 # Main runs with CLAUDE_CONFIG_DIR unset, since Claude Code keys macOS's Keychain entry to it. A
 # CLAUDE_CONFIG_DIR of your own, for neither account, wins.
 claude-main() {
-    ( unset CLAUDE_CONFIG_DIR; command claude "$@" )
+    ( unset CLAUDE_CONFIG_DIR; _agent_session claude "$@" )
 }
 
 claude-backup() {
-    CLAUDE_CONFIG_DIR=$HOME/.claude-backup command claude "$@"
+    CLAUDE_CONFIG_DIR=$HOME/.claude-backup _agent_session claude "$@"
 }
 alias claude-b=claude-backup
 
 claude() {
     local dir=${CLAUDE_CONFIG_DIR:+${CLAUDE_CONFIG_DIR:A}}
     if [[ -n $dir && $dir != ${HOME:A}/.claude && $dir != ${HOME:A}/.claude-backup ]]; then
-        command claude "$@"
+        _agent_session claude "$@"
     elif [[ $(claude-use --current 2>/dev/null) == backup ]]; then
         claude-backup "$@"
     else

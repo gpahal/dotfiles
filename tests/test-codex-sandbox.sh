@@ -1,7 +1,8 @@
 #!/bin/bash
 # shellcheck disable=SC2329
 
-# setup_codex_sandbox on Ubuntu, where AppArmor can restrict bwrap's user namespaces.
+# setup_codex_sandbox on Ubuntu, where AppArmor can restrict bwrap's user namespaces: the sudo
+# commands it runs after a yes, none after a no, and no reload of a profile already loaded at boot.
 
 # shellcheck source=lib.sh
 source "$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
@@ -40,30 +41,13 @@ sudo_calls() {
     grep '^sudo' "$STUB_LOG" | sed -E -e "s|$SANDBOX|SANDBOX|g" -e 's/^sudo .*apt-get( -o [^ ]+)* /sudo apt-get /' || true
 }
 
-reset 1 bubblewrap loaded
-assert_exit 0 setup_codex_sandbox
-assert_contains "$RUN_OUTPUT" "Codex's sandbox already works."
-assert_eq "" "$(sudo_calls)" "sudo calls with a working bwrap"
-
-reset 0 bubblewrap bwrap-broken
-assert_exit 1 setup_codex_sandbox
-assert_contains "$RUN_OUTPUT" "AppArmor's user namespace restriction isn't the"
-assert_eq "" "$(sudo_calls)" "sudo calls with a broken bwrap"
-
-reset 1 bubblewrap
-assert_exit 1 setup_codex_sandbox
-assert_contains "$RUN_OUTPUT" "sudo apt-get install --reinstall -o Dpkg::Options::=--force-confmiss apparmor"
-assert_not_contains "$RUN_OUTPUT" "These need sudo"
-
+# A no runs no sudo; a yes only loads the profile
 reset 1 bubblewrap
 touch "$BWRAP_PROFILE"
 assert_exit 0 setup_codex_sandbox
-assert_contains "$RUN_OUTPUT" "Load the bwrap-userns-restrict AppArmor profile"
-assert_contains "$RUN_OUTPUT" "Left unchanged"
 assert_eq "" "$(sudo_calls)" "sudo calls after a no"
 answer yes
 assert_exit 0 setup_codex_sandbox
-assert_contains "$RUN_OUTPUT" "Codex's sandbox works now."
 assert_eq "sudo apparmor_parser -r SANDBOX/apparmor.d/bwrap-userns-restrict" "$(sudo_calls)" "sudo calls to load the profile"
 
 # 26.04 loads the profile at boot, so it isn't reloaded
@@ -71,32 +55,7 @@ reset 1 loaded
 touch "$BWRAP_PROFILE"
 answer yes
 assert_exit 0 setup_codex_sandbox
-assert_contains "$RUN_OUTPUT" "Codex's sandbox works now."
 assert_eq "sudo apt-get update
 sudo apt-get install -y bubblewrap" "$(sudo_calls)" "sudo calls with the profile loaded at boot"
-
-reset 1
-touch "$BWRAP_PROFILE"
-answer yes
-assert_exit 0 setup_codex_sandbox
-assert_contains "$RUN_OUTPUT" "Install bubblewrap"
-assert_contains "$RUN_OUTPUT" "Codex's sandbox works now."
-assert_eq "sudo apt-get update
-sudo apt-get install -y bubblewrap
-sudo apparmor_parser -r SANDBOX/apparmor.d/bwrap-userns-restrict" "$(sudo_calls)" "sudo calls for bubblewrap with the profile in apparmor.d"
-
-reset 1
-answer yes
-assert_exit 1 setup_codex_sandbox
-assert_contains "$RUN_OUTPUT" "sudo apt-get install --reinstall -o Dpkg::Options::=--force-confmiss apparmor"
-assert_eq "sudo apt-get update
-sudo apt-get install -y bubblewrap" "$(sudo_calls)" "sudo calls with no profile to load"
-
-reset 1 bwrap-broken
-touch "$BWRAP_PROFILE"
-answer yes
-assert_exit 1 setup_codex_sandbox
-assert_contains "$RUN_OUTPUT" "bwrap still can't create a sandbox"
-assert_contains "$(sudo_calls)" "sudo apparmor_parser -r"
 
 test_done

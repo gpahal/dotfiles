@@ -2,7 +2,8 @@
 set -euo pipefail
 
 # Pushes health alerts to ntfy for the ubuntu step's user units. Fails when the alerts aren't set
-# up, setup.sh couldn't run, or a push failed, so the unit shows failed.
+# up, setup.sh couldn't run, or a push failed, so the unit shows failed. kills fails only when
+# earlyoom's log can't be followed.
 
 # The ubuntu step copies this script beside its four libraries, outside the repo
 HEALTH_ALERT_DIR="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -33,12 +34,16 @@ BOOT_ATTEMPTS=20
 BOOT_RETRY_SECONDS=10
 BOOT_ID_FILE="${DOTFILES_BOOT_ID_FILE:-/proc/sys/kernel/random/boot_id}"
 BOOT_STATE_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles/boot-notice"
+EARLYOOM_UNIT=earlyoom.service
+# A command line can be long
+KILL_MESSAGE_MAX_BYTES=1000
 
 usage() {
-    echo "Usage: bash health-alert.sh status | boot"
+    echo "Usage: bash health-alert.sh status | boot | kills"
     echo "status pushes what setup.sh --status --for-alerts reports needs attention to ntfy, run in"
     echo "the checkout the ubuntu step recorded in $CHECKOUT_FILE; boot pushes that this machine"
-    echo "started. Both fail until just alerts has run."
+    echo "started. Both fail until just alerts has run. kills follows earlyoom's log and pushes each"
+    echo "process it ends for memory."
 }
 
 ntfy_url() {
@@ -195,10 +200,32 @@ boot_notice() {
     echo "Pushed the boot notice to ntfy."
 }
 
+# earlyoom logs a line per signal: sending SIGTERM to process 123 uid 1000 "node": oom_score 823,
+# oom_score_adj 200, VmRSS 24000 MiB, cmdline "node x.js". The sequence ID is the process, so its
+# SIGKILL replaces its SIGTERM. Runs until journalctl ends; a push that fails says so and the next
+# kill still pushes.
+kill_notices() {
+    local line pid url host
+    host="$(hostname)"
+    journalctl --follow --lines=0 --output=cat --unit="$EARLYOOM_UNIT" | while IFS= read -r line; do
+        case "$line" in
+            "sending SIG"*" to process "*) ;;
+            *) continue ;;
+        esac
+        pid="${line#* to process }"
+        url="$(ntfy_url)" || continue
+        line="$(printf '%s' "${line#sending }" | LC_ALL=C cut -c "1-$KILL_MESSAGE_MAX_BYTES")"
+        ntfy_push "$url" "Out of memory on $host" "earlyoom ended a process to keep $host answering: $line" \
+            "Priority: high" "Tags: warning" "X-Sequence-ID: oom-${pid%% *}" ||
+            echo "Couldn't push the out-of-memory notice to ntfy." >&2
+    done
+}
+
 main() {
     case "${1:-}" in
         status) status_alert ;;
         boot) boot_notice ;;
+        kills) kill_notices ;;
         -h | --help) usage ;;
         *)
             usage >&2

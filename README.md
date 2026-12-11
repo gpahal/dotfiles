@@ -53,6 +53,7 @@ Set up the laptop first: Ubuntu's **SSH key** manual step runs on the laptop.
 | `gnome` | Matches GNOME's keyboard, Files, and dock to the [macOS defaults](./macos/install.sh), and adds Quick Look. Ubuntu only |
 | `vicinae` | Sets up the [Vicinae](#vicinae) launcher with the repo's shared settings, on `Cmd+Space` on macOS and `Super+Space` on Ubuntu, where it also installs it |
 | `editorconfig` | Copies `~/.editorconfig` |
+| `heavy` | Copies [`heavy`](#heavy-commands), which queues heavy commands. On Ubuntu, also caps their memory and agent sessions' |
 | `macos` | Sets [macOS defaults](./macos/install.sh), turns on the firewall, its stealth mode, and automatic App Store updates, turns on [Remote Login](#ssh) for your key over Tailscale, stops idle sleep on the power adapter, frees `Cmd+Space` for Vicinae, and sets the hostname if needed. macOS only |
 | `ubuntu` | Sets Ubuntu up for [running around the clock](#running-around-the-clock). Ubuntu only |
 | `docker` | Installs Docker Engine. Ubuntu only; OrbStack provides Docker on macOS |
@@ -63,7 +64,7 @@ Set up the laptop first: Ubuntu's **SSH key** manual step runs on the laptop.
 | `claude-code` | Installs [Claude Code](./ai_tools/README.md#claude-code) and sets both accounts' settings, status line, hooks, and instructions. On Ubuntu, lets its sandbox start |
 | `claude-desktop` | Installs the Claude [desktop app](./ai_tools/README.md#desktop-app), opens it at login, and sets its preferences |
 | `codex` | Installs the [Codex](./ai_tools/README.md#codex) CLI, and sets its config and instructions |
-| `t3-code` | Installs [T3 Code](./ai_tools/README.md#t3-code) and sets its settings. On Ubuntu, runs its server as a service |
+| `t3-code` | Installs [T3 Code](./ai_tools/README.md#t3-code) and sets its settings. On Ubuntu, runs its server as a service that keeps its memory |
 | `skills` | Installs the repo's [skills](./ai_tools/README.md#skills) for Codex and Claude Code |
 | `manual-steps` | Prints this OS's [manual steps](#manual-steps) that aren't done yet, the AI tools' last |
 
@@ -91,11 +92,15 @@ Run setup as your own user, not root. On Ubuntu Server, run `bash setup.sh` nami
 
 ### Running around the clock
 
-The `ubuntu`, `docker`, `ntfy`, and `chrome` steps keep the machine reachable:
+The `ubuntu`, `heavy`, `docker`, `ntfy`, and `chrome` steps keep the machine reachable:
 
 - Suspend is off, and a kernel panic reboots after 10 seconds.
+- Agent sessions and [heavy commands](#heavy-commands) each get a share of the memory, so 15% stays free for SSH, the desktop, and system services.
+- When memory still runs out, earlyoom ends the biggest process and your phone gets a push. SSH, Tailscale, tmux, and the T3 Code server go last.
+- When the machine hangs for 10 minutes, the board's watchdog resets it. The step fails if the board has none that the `sp5100_tco` driver knows.
+- `/tmp` is on disk from the next reboot, so its files don't use memory.
 - With a USB UPS, the machine shuts down on low battery and starts when power returns.
-- smartd, a daily health check, and each boot push alerts to your phone through the machine's own [ntfy server](#notifications). The health check reports on the [recorded checkout](#where-the-repo-lives), and alerts when it's gone.
+- smartd, a daily health check, each boot, and each process earlyoom ends push alerts to your phone through the machine's own [ntfy server](#notifications). The health check reports on the [recorded checkout](#where-the-repo-lives), and alerts when it's gone.
 - Security, Chrome, Docker, and ntfy updates install daily without rebooting.
 - User services, such as the T3 Code server and tmux, start at boot without a login.
 - sshd lets only you in, and turns off passwords once you've used a key. Use OpenSSH over the tailnet, not Tailscale SSH, which drops sessions when tailscaled restarts.
@@ -291,7 +296,7 @@ Speakers on the monitor's audio line-out may not follow the monitor's volume, so
 
 Ubuntu runs a private [ntfy](https://ntfy.sh) server. Tailscale Funnel publishes it at `https://<machine>.<tailnet>.ts.net:8443`, the machine's one port open to the internet. Nobody without your password or a token can read or send. The server keeps messages for 72 hours, so a device that was offline catches up.
 
-- **Topics.** `alerts` gets the disk, UPS, health, and boot alerts, and `agenda` is for your web service. Any other topic works too.
+- **Topics.** `alerts` gets the disk, UPS, health, boot, and out-of-memory alerts, and `agenda` is for your web service. Any other topic works too.
 - **Users.** You sign in with a password in the Android app and the web app. The `machine` user reads and sends on every topic, with a token for each place that uses it: `desktop`, `laptop`, and `web-service`.
 - **Desktop notifications.** The laptop and Ubuntu show `alerts` and `agenda` as notifications, and catch up on what arrived while they were asleep or off. Ubuntu stacks them under one **ntfy** entry, which you can expand, or clear in one click. They stay until you dismiss them, even across a restart. Their settings are in **Settings → Notifications → ntfy**. The laptop stacks them under terminal-notifier, unless **Notification grouping** is off in **System Settings → Notifications → terminal-notifier**. Clicking one opens its `Click` link, as on the phone; an `agenda` notification without one opens [the agenda](https://garvitpahal.com/x/agenda). Ubuntu also shows a button for each `view` action, which the laptop leaves out. Only the Android app runs `http` and `broadcast` actions.
 - **Repeats replace each other.** A message with a sequence ID replaces the notification of the last one with that ID, on the desktops and the phone. The alerts use this. A health alert or the all-clear replaces the last health alert, and a boot notice replaces the last boot notice. A UPS event replaces the last one of its kind, so "UPS on mains power" replaces "UPS on battery". A SMART warning replaces the last one of the same kind for that disk.
@@ -312,6 +317,18 @@ Ubuntu runs a private [ntfy](https://ntfy.sh) server. Tailscale Funnel publishes
 - **Password.** ntfy keeps only its hash, so it can't be shown again. `just ntfy-user --change-pass` sets a new one and signs out the web app; then change it in the Android app too.
 - **After a lost disk.** ntfy's data isn't backed up. Run setup, then `just ntfy-user`, which makes new tokens; you can reuse your password. Then run `just ntfy-device` on the laptop with the new `laptop` token, give your web service its new token, and re-enter your password in the Android app.
 - **Funnels.** Never run `tailscale serve reset` or `tailscale funnel reset`, which also remove T3 Code's serve. Turn off one port with `tailscale funnel --https=<port> off`.
+
+### Heavy commands
+
+`heavy -- <cmd>` runs a command that needs a lot of memory or CPUs, such as a full test suite, a build, or a simulation, so that many at once don't run the machine out of memory. The [user-level instructions](./ai_tools/README.md#user-level-instructions) tell agents to use it.
+
+- **Queue.** Jobs start in the order they came. A job waits while the running ones leave too little of the budget, which is 60% of the memory and every CPU, and says what it's waiting for. `heavy status` lists the jobs running and waiting.
+- **Size.** A job gets a quarter of the budget and a quarter of the CPUs. Ask for more with `--mem 24G` or `--cpus 16`. On Ubuntu `heavy` pins the job to its CPUs, so `nproc` counts only those. On both OSes, tools that read `CARGO_BUILD_JOBS`, `GOMAXPROCS`, and similar variables get the same count.
+- **Memory.** On Ubuntu the kernel kills a job that uses more memory than it reserved. The job exits with code 137, and `heavy` says to rerun it with a larger `--mem`. Jobs get no swap.
+- **Docker.** Containers share the budget. The `docker` step caps them together at 60% of the memory with no swap, and `heavy` counts what they use before it starts a job.
+- **Agent sessions.** On Ubuntu every session, from T3 Code or from `claude` and `codex` in a terminal, shares 25% of the memory with no swap. When the sessions grow past that, the kernel kills a process in one of them.
+- **Sandboxes.** Inside Codex's sandbox `heavy` queues a job but can't cap it, so the job counts against the sessions' 25%, and `heavy` says so.
+- **macOS.** `heavy` only queues there and sets the worker counts, since macOS can't cap a process's memory.
 
 ### tmux
 
@@ -485,6 +502,8 @@ Over SSH from the laptop:
 - `sudo -v && just status` prints no **Needs attention** line.
 - `command -v brew mise node` prints three paths, and a test commit is signed.
 - After a reboot, `ssh <alias>` connects, `docker ps` works without `sudo`, `tmux ls` lists the old sessions, and the phone gets the boot notice.
+- `heavy -- nproc` prints a quarter of the machine's CPUs, and `heavy --mem 200M -- python3 -c 'x = bytearray(10**9)'` ends with `Killed` and says to rerun it with a larger `--mem`.
+- After a reboot, `ls /dev/watchdog0` finds the watchdog, `findmnt -n -o FSTYPE /tmp` prints nothing, and `systemctl is-active earlyoom` prints `active`.
 - `curl -s http://127.0.0.1:2586/v1/health` prints `{"healthy":true}`, and `ntfy publish alerts test` reaches the phone.
 - `iw dev <device> get power_save` prints `Power save: off` for the Wi-Fi device `nmcli device` lists, also after a reboot.
 - `systemctl is-enabled cups-browsed` prints `masked`, and `cloud-init status` prints `status: disabled` after a reboot.

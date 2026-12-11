@@ -1,0 +1,9 @@
+# From the dotfiles docker step: every container, capped together. heavy counts what they use
+# against its budget, which is this share of RAM too.
+[Unit]
+Description=Docker containers
+
+[Slice]
+MemoryMax=60%
+# Over the cap means a quick kill, not swapping until the machine stalls
+MemorySwapMax=0

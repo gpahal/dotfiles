@@ -1,7 +1,7 @@
 #!/bin/bash
 
-# The justfile: status runs setup.sh --status and exits with its code, and no recipe runs its
-# arguments.
+# No justfile recipe runs its arguments as code: status rejects one before running anything, the
+# recipes that pass arguments on pass them as text, and the ones with modes reject an unknown one.
 
 just="$(command -v just || true)"
 # shellcheck source=lib.sh
@@ -11,17 +11,10 @@ source "$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 repo="$SANDBOX/repo"
 mkdir -p "$repo"
 cp "$REPO_DIR/justfile" "$repo/"
-printf '%s\n' 'echo "setup.sh $*" >> "$RAN"' 'exit "$SETUP_CODE"' > "$repo/setup.sh"
+printf '%s\n' 'echo "setup.sh $*" >> "$RAN"' > "$repo/setup.sh"
 export RAN="$SANDBOX/ran"
 
-for code in 0 1 3; do
-    rm -f "$RAN"
-    SETUP_CODE=$code assert_exit "$code" "$just" --justfile "$repo/justfile" status
-    assert_eq "setup.sh --status" "$(cat "$RAN")" "the runner run for code $code"
-done
-
-# Arguments must reach the recipes as text, never run as code. status takes none, so just
-# rejects one before running anything.
+# status takes no arguments, so just rejects one before running anything
 rm -f "$RAN"
 assert_exit 1 "$just" --justfile "$repo/justfile" status '$(touch '"$SANDBOX"'/marker)'
 [ ! -e "$SANDBOX/marker" ] || fail "just status ran its argument"

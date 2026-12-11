@@ -10,10 +10,9 @@
 # tests/run.sh covers skips, timeouts, the os mark, timing, and sharding.
 # Reuse before writing your own: stub_at, stub_sudo_exec, stub_sudo_cacheable, stub_uname,
 # stub_dpkg_arch, stub_apt_packages, stub_apt_config, stub_gpg_fpr, stub_http_status, stub_fetch,
-# stub_gsettings, stub_gnome_session, stub_systemctl_units, stub_go, sandbox_paths, fake_step,
-# fake_github_remotes, pam_sandbox, user_shortcut, git_commit, in_terminal, jq_edit, diag,
+# stub_gsettings, stub_systemctl_units, stub_go, sandbox_paths, fake_step, pam_sandbox, user_shortcut, git_commit, in_terminal, jq_edit, diag,
 # assert_sudo_noninteractive, assert_read_only, assert_idempotent, snapshot and assert_unchanged,
-# as_unwritable, wait_for, and process_exited. A test sets df's output in $SANDBOX/df-table.
+# wait_for, and process_exited. A test sets df's output in $SANDBOX/df-table.
 # tests/ubuntu-sandbox.sh points the ubuntu step's system paths into the sandbox, and
 # tests/ubuntu-step-fixture.sh, which sources it, stubs an Ubuntu machine for that step.
 # shellcheck shell=bash
@@ -46,7 +45,7 @@ setup_sandbox() {
     unset CDPATH BASH_ENV TMUX TMUX_PANE ZDOTDIR CODEX_HOME CLAUDE_CONFIG_DIR SSH_AUTH_SOCK \
         SSH_USER_AUTH SSH_CONNECTION SSH_CLIENT SSH_TTY MISE_DATA_DIR MISE_CONFIG_DIR \
         MISE_GLOBAL_CONFIG_FILE MISE_STATE_DIR MISE_CACHE_DIR ATUIN_HOME ATUIN_CONFIG_DIR
-    # A test that clones rewrites the url to a local repo, as test-tmux-plugins.sh does
+    # A test that clones rewrites the url to a local repo
     export GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=file
     # The sandbox has no git identity
     export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t \
@@ -417,29 +416,6 @@ case "$1" in
 esac'
 }
 
-# A GNOME session keeping its state in dir $1: stub_gsettings, GNOME Shell 50.1, busctl answering
-# for the shell while $SHELL_STATE is set, with an extension in that state (unknown: none) and
-# $SHELL_ERROR, and stub_systemctl_units on dir $1, with graphical-session.target active while
-# $SESSION is set.
-stub_gnome_session() {
-    local state="$1" body
-    mkdir -p "$state"
-    stub_gsettings
-    stub gnome-shell 'echo "GNOME Shell 50.1"'
-    IFS= read -r -d '' body << 'EOF' || true
-case "$*" in
-    "--user status org.gnome.Shell") [ -n "${SHELL_STATE:-}" ] ;;
-    *GetExtensionInfo*)
-        if [ "$SHELL_STATE" == unknown ]; then echo "{\"type\":\"a{sv}\",\"data\":[{}]}"
-        else echo "{\"type\":\"a{sv}\",\"data\":[{\"state\":{\"type\":\"d\",\"data\":$SHELL_STATE.0},\"error\":{\"type\":\"s\",\"data\":\"${SHELL_ERROR:-}\"}}]}"; fi ;;
-    *ScreenSaver*GetActive*) if [ -n "${SCREEN_LOCKED:-}" ]; then echo "b true"; else echo "b false"; fi ;;
-esac
-EOF
-    stub busctl "$body"
-    stub_systemctl_units "$state" \
-        '[ "$*" != "--user is-active --quiet graphical-session.target" ] || { [ -n "${SESSION:-}" ]; exit; }'
-}
-
 # stub_systemctl_units <dir> [prefix-body]: a systemctl keeping each unit's state in <dir> as files
 # a test can create or remove: <unit>.enabled, .enabled-runtime, .active, .masked and .failed,
 # named user-<unit>.* for --user units. enable --now leaves a failed unit failed; start and restart
@@ -532,11 +508,6 @@ user_shortcut() {
     gsettings set org.gnome.settings-daemon.plugins.media-keys custom-keybindings "['$dir/custom0/']"
     gsettings set "org.gnome.settings-daemon.plugins.media-keys.custom-keybinding:$dir/custom0/" \
         binding "'<Super>Return'"
-}
-
-# fake_github_remotes <dir>: git fetches https://github.com/<owner>/<repo> from <dir>/<owner>/<repo>
-fake_github_remotes() {
-    export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.$1/.insteadOf" GIT_CONFIG_VALUE_0=https://github.com/
 }
 
 git_commit() {
@@ -1020,22 +991,6 @@ assert_unchanged() {
 
 _snapshot_path() {
     printf '%s/snapshots/%s\n' "$SANDBOX" "$(printf '%s' "$1" | tr / %)"
-}
-
-# Usage: as_unwritable <path> <cmd>...: asserts the command fails with the path read-only, leaving
-# $RUN_OUTPUT, then makes it writable again. Returns 1, running nothing, when it's writable anyway,
-# as to root.
-as_unwritable() {
-    local path="$1"
-    shift
-    chmod a-w "$path"
-    if [ ! -w "$path" ]; then
-        assert_exit 1 "$@"
-        chmod u+w "$path"
-        return 0
-    fi
-    chmod u+w "$path"
-    return 1
 }
 
 # Poll the command every 0.1 s until it succeeds; fails after 10 s

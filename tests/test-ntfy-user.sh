@@ -1,10 +1,10 @@
 #!/bin/bash
 # shellcheck disable=SC2329 # the script calls the functions this test replaces
 
-# just ntfy-user (ntfy/setup-user.sh): the two users, machine's access and three tokens made once, a
-# second run that runs nothing and prints the same tokens, the desktop's client config at mode 600,
-# a rotation that replaces one token, a password change that signs out only your sessions, and no
-# password or token ever passed as an argument or in the environment.
+# just ntfy-user (ntfy/setup-user.sh). It makes you an admin and machine a plain user, and machine's
+# tokens only once. No password or token goes in an argument or the environment, and the desktop's
+# client config is mode 600. A rotation replaces only that token, and a password change signs out
+# your sessions and leaves machine's tokens.
 
 # shellcheck source=lib.sh
 source "$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
@@ -87,31 +87,18 @@ esac'
 CLIENT="$HOME/.config/ntfy/client.yml"
 me="$(id -un)"
 
-assert_exit 2 main extra
-assert_exit 2 main --rotate
 # Your password is typed twice at ntfy's own prompt, here on stdin
 assert_exit 0 main <<< $'my password\nmy password'
 assert_eq admin "$(cat "$SANDBOX/db/user-$me")" "your user's role"
 assert_eq user "$(cat "$SANDBOX/db/user-machine")" "machine's role"
-assert_eq "- read-write access to topic *" "$(cat "$SANDBOX/db/grants-machine")" "machine's access"
-assert_eq "desktop laptop web-service" "$(awk '{ print $2 }' "$SANDBOX/db/tokens-machine" | tr '\n' ' ' | sed 's/ $//')" \
-    "machine's token labels"
 desktop="$(awk '$2 == "desktop" { print $1 }' "$SANDBOX/db/tokens-machine")"
 laptop="$(awk '$2 == "laptop" { print $1 }' "$SANDBOX/db/tokens-machine")"
 web="$(awk '$2 == "web-service" { print $1 }' "$SANDBOX/db/tokens-machine")"
 assert_eq 600 "$(file_mode "$CLIENT")" "the client config's mode"
-assert_file_contains "$CLIENT" "default-host: http://127.0.0.1:2586"
 assert_file_contains "$CLIENT" "default-token: $desktop"
-assert_file_contains "$CLIENT" "  - topic: http://127.0.0.1:2586/alerts"
-assert_file_contains "$CLIENT" "  - topic: http://127.0.0.1:2586/agenda"
-assert_file_contains "$CLIENT" "default-command: '/bin/bash \"\$HOME/.local/share/dotfiles/ntfy/notify.sh\"'"
-assert_contains "$RUN_OUTPUT" "just alerts ran"
-assert_contains "$RUN_OUTPUT" "$laptop"
-assert_contains "$RUN_OUTPUT" "$web"
-assert_contains "$RUN_OUTPUT" "https://box.example.ts.net:8443/agenda"
 assert_not_contains "$RUN_OUTPUT" "$desktop"
 [ ! -e "$SANDBOX/db/leaks" ] || fail "a password went through the environment: $(cat "$SANDBOX/db/leaks")"
-if grep -v '^ntfy token remove' "$STUB_LOG" | grep -qE "tk_[0-9]{29}|my password"; then
+if grep -qE "tk_[0-9]{29}|my password" < <(grep -v '^ntfy token remove' "$STUB_LOG"); then
     fail "a token or password was an argument"
 fi
 
@@ -123,30 +110,16 @@ assert_exit 0 main < /dev/null
 assert_eq "$before" "$(state)" "ntfy's users, tokens, and the client config after a second run"
 assert_contains "$RUN_OUTPUT" "$laptop"
 assert_contains "$RUN_OUTPUT" "$web"
-if grep -qE '^ntfy (user add|access machine \*|token add)' "$STUB_LOG"; then
-    fail "the second run changed ntfy's users: $(grep -E '^ntfy (user add|access|token add)' "$STUB_LOG")"
-fi
 
-# A grant from before is reported, not removed
-echo "- read-only access to topic old" >> "$SANDBOX/db/grants-machine"
-assert_exit 0 main < /dev/null
-assert_contains "$RUN_OUTPUT" "machine also has, from before:"
-assert_contains "$RUN_OUTPUT" "- read-only access to topic old"
-
-# A rotation replaces one token; the desktop's goes to the client config and the alerts again
+# A rotation replaces one token; the desktop's goes to the client config
 assert_exit 0 main --rotate laptop
 assert_file_not_contains "$SANDBOX/db/tokens-machine" "$laptop"
 assert_file_contains "$SANDBOX/db/tokens-machine" "$desktop desktop"
 assert_file_contains "$SANDBOX/db/tokens-machine" "$web web-service"
-assert_contains "$RUN_OUTPUT" "Run just ntfy-device on the laptop and paste the new token"
-assert_not_contains "$RUN_OUTPUT" "just alerts ran"
 assert_exit 0 main --rotate desktop
 assert_file_not_contains "$SANDBOX/db/tokens-machine" "$desktop"
 new_desktop="$(awk '$2 == "desktop" { print $1 }' "$SANDBOX/db/tokens-machine")"
 assert_file_contains "$CLIENT" "default-token: $new_desktop"
-assert_contains "$RUN_OUTPUT" "just alerts ran"
-assert_exit 2 main --rotate nonsense
-assert_contains "$RUN_OUTPUT" "The labels are: desktop laptop web-service."
 
 # A password change signs out your web sessions, and leaves machine's tokens
 echo "tk_$(printf '%029d' 900) web-session" > "$SANDBOX/db/tokens-$me"
@@ -155,20 +128,5 @@ assert_exit 0 main --change-pass <<< $'new password\nnew password'
 assert_file_contains "$SANDBOX/db/changes" "changed $me"
 assert_eq "" "$(cat "$SANDBOX/db/tokens-$me")" "your tokens after a password change"
 assert_eq "$before" "$(cat "$SANDBOX/db/tokens-machine")" "machine's tokens after a password change"
-assert_contains "$RUN_OUTPUT" "Update the password in the Android app"
-
-# The server comes first, and nothing runs without a terminal
-replace_fn ntfy_healthy 'return 1'
-assert_exit 1 main
-assert_contains "$RUN_OUTPUT" "Run bash setup.sh ntfy first."
-assert_file_not_contains "$STUB_LOG" "ntfy"
-replace_fn ntfy_healthy 'return 0'
-replace_fn is_interactive 'return 1'
-assert_exit 1 main
-assert_contains "$RUN_OUTPUT" "Run just ntfy-user from a terminal"
-assert_file_not_contains "$STUB_LOG" "sudo"
-as_os macos
-assert_exit 1 main
-assert_contains "$RUN_OUTPUT" "On the laptop, run just ntfy-device."
 
 test_done

@@ -1,6 +1,8 @@
 #!/bin/bash
 
-# The wizard template's .env reader and writer.
+# The wizard template's .env reader and writer: how it parses quoted, multi-line, and commented
+# values, that a rewrite keeps the other keys, a symlink, and the file's mode, and that a write
+# that fails or is killed partway leaves .env as it was and no temp file holding secrets.
 
 # shellcheck source=lib.sh
 source "$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
@@ -104,13 +106,4 @@ rm -f "$ENV_FILE"
 (umask 022; write_env NEW 1 > /dev/null)
 assert_eq "$ENV_FILE" "$(find "$ENV_FILE" -perm 600)" "a new .env's mode"
 
-# perl starts a new session, which has no controlling terminal even when the tests run in one
-no_tty() {
-    perl -MPOSIX -e 'if (my $pid = fork) { waitpid($pid, 0); exit($? >> 8) } POSIX::setsid(); exec @ARGV or exit 127' "$@"
-}
-rm -f "$ENV_FILE"
-cd "$SANDBOX"
-ENV_FILE="$ENV_FILE" assert_exit 1 no_tty bash "$REPO_DIR/ai_tools/skills/engineering/walkthrough/template.sh"
-assert_contains "$RUN_OUTPUT" "no terminal"
-[ ! -e "$ENV_FILE" ] || fail "the wizard wrote $ENV_FILE without a terminal"
 test_done

@@ -2,8 +2,8 @@
 # shellcheck disable=SC2016 # backquotes and $ in sed and grep patterns
 set -euo pipefail
 
-# Check the READMEs' step lists match setup.sh's STEPS on both OSes and its ai group, step header
-# lines, that each step lives in one place, that each STEP_NEEDS names a setup.sh step, the Manual
+# Check the READMEs' step lists match setup.sh's STEPS on both OSes and its ai group, that every
+# install.sh is in STEPS, step header lines, that each step lives in one place, that each STEP_NEEDS names a setup.sh step, the Manual
 # steps lists, and local links.
 
 # shellcheck source=../lib/common.sh
@@ -54,6 +54,14 @@ runner_steps "$DOTFILES_DIR/setup.sh" Linux > "$tmp/setup-ubuntu" || true
 runner_group "$DOTFILES_DIR/setup.sh" ai > "$tmp/ai" || true
 for list in setup-macos setup-ubuntu ai; do
     [ -s "$tmp/$list" ] || fail "Couldn't read the steps for $list from setup.sh's --help"
+done
+
+# Every install.sh is a step setup.sh runs, or it never runs
+cat "$tmp/setup-macos" "$tmp/setup-ubuntu" | sort -u > "$tmp/setup-all-steps"
+for script in "$DOTFILES_DIR"/*/install.sh "$DOTFILES_DIR"/ai_tools/*/install.sh; do
+    step="$(basename "$(dirname "$script")")"
+    grep -qxF "$step" "$tmp/setup-all-steps" ||
+        fail "${script#"$DOTFILES_DIR"/} isn't in setup.sh's MACOS_STEPS or UBUNTU_STEPS (or AI_STEPS for an AI tool), so setup never runs it; add $step there"
 done
 
 check_header_line() {

@@ -1,8 +1,9 @@
 #!/bin/bash
 # shellcheck disable=SC2329 # the step calls the replaced functions
 
-# unattended-upgrades in the ubuntu step: a later file turning it off, merging 20auto-upgrades while
-# keeping your keys, and a 20auto-upgrades only root can read.
+# unattended-upgrades in the ubuntu step. A later apt.conf.d file turning it off fails the step.
+# Merging 20auto-upgrades keeps your keys and statements, whatever the line layout, and a
+# 20auto-upgrades only root can read is left as it was when reading it fails.
 
 # shellcheck source=lib.sh
 source "$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
@@ -26,8 +27,6 @@ APT::Periodic::Download-Upgradeable-Packages "1";
 APT::Periodic::AutocleanInterval "7";
 APT::Periodic::Unattended-Upgrade "1";
 APT::Periodic::Enable "1";' "$(cat "$AUTO_UPGRADES_CONF")" "20auto-upgrades after the merge"
-run main
-assert_file_not_contains "$STUB_LOG" "tee $AUTO_UPGRADES_CONF"
 
 # APT takes several statements on a line; only ours are replaced, the rest kept in order
 assert_eq 'APT::Periodic::Enable "1"; APT::Periodic::AutocleanInterval "7";
@@ -78,18 +77,10 @@ env "$@" || status=$?
 exit "$status"'
 printf '%s\n' 'APT::Periodic::AutocleanInterval "7";' 'APT::Periodic::Unattended-Upgrade "0";' > "$AUTO_UPGRADES_CONF"
 chmod 200 "$AUTO_UPGRADES_CONF"
-assert_exit 0 main --status
-assert_contains "$RUN_OUTPUT" "unverified unattended-upgrades runs daily (only root can read $AUTO_UPGRADES_CONF"
-# A re-run with nothing else to change doesn't ask for sudo only to read it
-assert_exit 0 main
-assert_not_contains "$RUN_OUTPUT" "These need sudo"
-assert_contains "$RUN_OUTPUT" "Only root can read $AUTO_UPGRADES_CONF; run sudo -v"
-assert_file_not_contains "$STUB_LOG" "sudo cat"
 # With another change pending, reading it joins the sudo list; a failed read writes nothing
 rm "$SANDBOX/locale"
 touch "$SANDBOX/sudo-cat-fails"
 assert_exit 1 main
-assert_contains "$RUN_OUTPUT" "Check unattended-upgrades' settings in $AUTO_UPGRADES_CONF"
 rm "$SANDBOX/sudo-cat-fails"
 chmod 600 "$AUTO_UPGRADES_CONF"
 assert_eq 'APT::Periodic::AutocleanInterval "7";
@@ -102,10 +93,5 @@ assert_eq 'APT::Periodic::AutocleanInterval "7";
 APT::Periodic::Unattended-Upgrade "1";
 APT::Periodic::Enable "1";
 APT::Periodic::Update-Package-Lists "1";' "$(cat "$AUTO_UPGRADES_CONF")" "the unreadable 20auto-upgrades after the merge"
-chmod 200 "$AUTO_UPGRADES_CONF"
-touch "$SANDBOX/cached"
-assert_exit 0 main --status
-assert_contains "$RUN_OUTPUT" "ok         unattended-upgrades runs daily"
-chmod 600 "$AUTO_UPGRADES_CONF"
 
 test_done

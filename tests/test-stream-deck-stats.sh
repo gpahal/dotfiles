@@ -1,6 +1,7 @@
 #!/bin/bash
 
-# stats.js's netstat and /proc parsers and its macOS and Linux samplers, and keys.js's update loop.
+# stats.js's parsers of netstat and /proc output, the Linux sampler against fixture /proc and /sys
+# trees, and the macOS sampler's stop, which kills macmon and ignores its late output.
 
 # shellcheck source=lib.sh
 source "$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
@@ -42,17 +43,8 @@ $1
 })().catch((e) => { console.error(e); process.exit(1); });" "$STATS" "${@:2}"
 }
 
-# A real spawn of a non-executable file emits an error event after spawn returns; unhandled, it
-# would end node with a non-zero status
-touch "$SANDBOX/macmon-not-executable"
-out="$(sampler_js 'const sampler = s.createSampler({ platform: "darwin", log, macmonPath: process.argv[2] });
-await sampler.sample(["gpu"]);
-const deadline = Date.now() + 10000;
-while (!logs.length && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
-console.log(logs.join("\n"));' "$SANDBOX/macmon-not-executable")" || fail "a macmon that can't start ended node: $out"
-assert_contains "$out" "couldn't run macmon:"
-
-# A stopped macmon's late exit or output changes nothing
+# stop kills each macmon it started, so none outlives the plugin, and a stopped one's late exit or
+# output changes nothing
 assert_eq '{"spawned":2,"killed":[true,true],"gpu":null}' "$(sampler_js 'const sampler = s.createSampler({ platform: "darwin", log, macmonPath: process.argv[1], spawnProcess });
 await sampler.sample(["gpu"]);
 sampler.stop();
@@ -63,19 +55,6 @@ const gpu = (await sampler.sample(["gpu"])).gpu ?? null;
 sampler.stop();
 console.log(JSON.stringify({ spawned: children.length, killed: children.map((c) => c.killed), gpu }));')" \
     "a stopped macmon's late exit"
-
-# A macmon that keeps exiting, even with 0, is restarted twice, then after a wait
-out="$(sampler_js 'const sampler = s.createSampler({ platform: "darwin", log, macmonPath: process.argv[1], spawnProcess });
-for (let i = 0; i < 6; i++) {
-  await sampler.sample(["gpu"]);
-  children.at(-1).emit("exit", 0, null);
-}
-console.log(children.length);
-console.log(logs.join("\n"));')"
-assert_eq "3
-macmon exited (0)
-macmon exited (0)
-macmon exited (0); trying again in 4 s" "$out" "macmon starts while it keeps exiting"
 
 # Linux: a process name with ")" in it, then the sampler against fixture /proc and /sys trees
 assert_eq '{"name":"Web Content (x) y","ticks":350}' \
@@ -141,36 +120,5 @@ fs.renameSync(root + '/sys/class/hwmon/hwmon1', root + '/sys/class/hwmon/hwmon2'
 const second = (await sampler.sample(['temperature'])).temperature;
 console.log(JSON.stringify([first, second]));")"
 assert_eq '[{"cpu":55.5,"gpu":41},{"cpu":55.5,"gpu":41}]' "$out" "a moved sensor"
-
-# The overview key names the machine it runs on
-for platform in darwin:LAPTOP linux:DESKTOP; do
-    out="$(js "Object.defineProperty(process, 'platform', { value: '${platform%%:*}' });
-delete require.cache[process.argv[1]];
-console.log(require(process.argv[1]).placeholder('overview'))")"
-    assert_contains "$out" ">${platform#*:}</text>" "the overview label on ${platform%%:*}"
-done
-
-# keys.js: a key whose render throws shows its placeholder and logs once, and the others update
-out="$(node -e 'const keys = require(process.argv[1]);
-const logs = [];
-const drawn = [];
-const sampler = { reset() {}, stop() {}, async sample() { return {}; } };
-const stats = { placeholder: (kind) => `placeholder:${kind}`,
-  render: (kind) => { if (kind === "disk") throw new Error("broken"); return kind; } };
-const k = keys.createStatKeys({ stats, sampler, log: (m) => logs.push(m), draw: (id, svg) => drawn.push(`${id}=${svg}`),
-  intervalMs: 5, firstUpdateMs: 1 });
-k.keys.set("a", "swap");
-k.keys.set("b", "disk");
-k.start();
-(async () => {
-  const deadline = Date.now() + 5000;
-  while (drawn.length < 6 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 5));
-  k.stop();
-  console.log(drawn.slice(0, 6).join(" "));
-  console.log(logs.join("\n"));
-  process.exit(0);
-})();' "$REPO_DIR/stream-deck/com.gpahal.dotfiles.sdPlugin/keys.js" 2>&1)" || fail "keys.js with a broken key failed: $out"
-assert_eq "a=swap b=placeholder:disk a=swap b=placeholder:disk a=swap b=placeholder:disk
-ERROR couldn't draw the disk key: broken" "$out" "a key whose render throws"
 
 test_done

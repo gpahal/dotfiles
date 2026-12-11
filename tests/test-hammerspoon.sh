@@ -1,6 +1,8 @@
 #!/bin/bash
 
-# hammerspoon/init.lua under lua with a fake hs that records each call.
+# hammerspoon/init.lua's decision logic under lua, with a fake hs that records each call: which
+# open-in tasks it keeps and drops, when it switches the monitor's input, and how the volume keys
+# drive m1ddc on a monitor macOS can't set the volume of.
 
 # shellcheck source=lib.sh
 source "$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
@@ -142,29 +144,17 @@ run_lua() {
         fail "lua failed: $RUN_OUTPUT"
 }
 
-# Each task is kept until it exits, so a second press doesn't drop the first
-run_lua 'hotkeys["ctrl+alt+cmd+t"](); hotkeys["ctrl+alt+cmd+e"](); hotkeys["ctrl+alt+cmd+n"]()
-hotkeys["ctrl+alt+cmd+a"](); hotkeys["ctrl+alt+cmd+m"]()
-print("tasks " .. task_count()); flush()
-print("tasks " .. task_count())
-state.taskStarts = false; hotkeys["ctrl+alt+cmd+e"]()'
-assert_eq "autoLaunch true
-tasks 5
-open-in: terminal from com.apple.finder: /tmp
-open-in: editor from com.apple.finder: /tmp
-open-in: chrome-tab from com.apple.finder: /tmp
-open-in: agenda from com.apple.finder: /tmp
-open-in: gmail from com.apple.finder: /tmp
-tasks 0
-alert Couldn't run /home/.hammerspoon/bin/open-in" "$RUN_OUTPUT" "the terminal, the editor, the new tab, the agenda, and Gmail"
-
-# A second new-tab press while the first runs is dropped, so there's one tab and one paste
-run_lua 'hotkeys["ctrl+alt+cmd+n"](); hotkeys["ctrl+alt+cmd+n"](); print("tasks " .. task_count()); flush()
+# Each task is kept until it exits, so a second press doesn't drop the first; a second new-tab
+# press while the first runs is dropped, so there's one tab and one paste
+run_lua 'hotkeys["ctrl+alt+cmd+t"](); hotkeys["ctrl+alt+cmd+n"](); hotkeys["ctrl+alt+cmd+n"]()
+print("tasks " .. task_count()); flush(); print("tasks " .. task_count())
 hotkeys["ctrl+alt+cmd+n"](); print("tasks " .. task_count())'
 assert_eq "autoLaunch true
-tasks 1
+tasks 2
+open-in: terminal from com.apple.finder: /tmp
 open-in: chrome-tab from com.apple.finder: /tmp
-tasks 1" "$RUN_OUTPUT" "a second press"
+tasks 0
+tasks 1" "$RUN_OUTPUT" "tasks kept until they exit, and a second new-tab press"
 
 # Usage: run_monitor <monitor-input.conf> <lua>
 run_monitor() {

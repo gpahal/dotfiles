@@ -1,6 +1,8 @@
 #!/bin/bash
 
-# The PATH, fpath, and Homebrew environment that the zsh startup files give each kind of zsh.
+# The order of PATH and fpath, with no entry repeated, and the Homebrew environment that the zsh
+# startup files give each kind of zsh: login, interactive, both, a plain zsh -c as ssh host cmd
+# starts, and one nested in a Homebrew shell. None of them runs brew or mise to get there.
 
 # shellcheck source=lib.sh
 source "$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"

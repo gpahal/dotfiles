@@ -31,8 +31,12 @@ AGY_SETTINGS="$ANTIGRAVITY_DIR/antigravity-cli/settings.json"
 AGY_INSTRUCTIONS="$ANTIGRAVITY_DIR/AGENTS.md"
 # The usage shown around the prompt, as Claude Code's status line shows it
 AGY_USAGE_INDICATORS='["context", "quota", "reset"]'
-# The keys agy_settings_filter sets, which --status looks for in agy
-AGY_SETTINGS_KEYS=(notifications showFeedbackSurvey usageIndicators trustedWorkspaces)
+# The model, by the label `agy models` shows, which also names its effort. Yours is kept.
+AGY_MODEL="Gemini 4 Neon (High)"
+AGY_MODEL_NAME="agy's model (model)"
+AGY_REPLACE_MODEL=false
+# The keys the step sets, which --status looks for in agy
+AGY_SETTINGS_KEYS=(model notifications showFeedbackSurvey usageIndicators trustedWorkspaces)
 
 # Ubuntu stops unconfined programs making user namespaces, which agy's sandbox needs. The profile
 # lets the cask's binary alone make them, as Ubuntu's own profiles do for Chrome. It matches every
@@ -75,21 +79,31 @@ agy_settings_filter() {
     dirs="$(dev_trust_dirs | jq -R . | jq -sc .)"
     # shellcheck disable=SC2016 # jq variables, not shell ones
     printf '%s\n' 'def add_all($new): (. // []) as $have | $have + ($new - $have);
-    .notifications = true
+    (if (.model // "") == "" or '"$AGY_REPLACE_MODEL"' then .model = "'"$AGY_MODEL"'" else . end)
+    | .notifications = true
     | .showFeedbackSurvey = false
     | .usageIndicators |= add_all('"$AGY_USAGE_INDICATORS"')
     | .trustedWorkspaces |= add_all('"$dirs"')'
 }
 
+# The model in settings.json, empty when unset
+agy_model() {
+    jq -r '[try .model][0] // "" | tostring' "$AGY_SETTINGS" 2>/dev/null
+}
+
 configure_agy() {
     local shown
     shown="$(shown_path "$AGY_SETTINGS")"
+    AGY_REPLACE_MODEL=false
+    if replace_custom_value "$AGY_MODEL_NAME" "$(agy_model)" "$AGY_MODEL"; then
+        AGY_REPLACE_MODEL=true
+    fi
     if json_applied "$AGY_SETTINGS" "$(agy_settings_filter)"; then
-        echo "  The notification, survey, usage, and trusted folder settings are already set in $shown"
+        echo "  The model, notification, survey, usage, and trusted folder settings are already set in $shown"
         return 0
     fi
     json_merge "$AGY_SETTINGS" "$(agy_settings_filter)" || return 1
-    echo "  Set the notification, survey, usage, and trusted folder settings in $shown"
+    echo "  Set the model, notification, survey, usage, and trusted folder settings in $shown"
 }
 
 user_instructions_files() {
@@ -172,6 +186,7 @@ status() {
     if tool_home_guard --status "Antigravity settings and instructions" Antigravity GEMINI_HOME "$ANTIGRAVITY_DIR"; then
         if status_require_cmd jq "Settings in $(shown_path "$AGY_SETTINGS")"; then
             status_check "Settings in $(shown_path "$AGY_SETTINGS")" json_applied "$AGY_SETTINGS" "$(agy_settings_filter)"
+            status_custom_value "$AGY_MODEL_NAME" "$(agy_model)" "$AGY_MODEL"
             # agy is one Go binary, so the keys it reads are in it as text
             ! agy_installed ||
                 status_app_keys "agy knows every settings key the step sets" "$(agy_binary)" \

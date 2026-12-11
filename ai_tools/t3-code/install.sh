@@ -150,7 +150,7 @@ t3_code_service_files() {
 T3_CODE_MODEL="claude-opus-5-5"
 T3_CODE_MODEL_NAME="T3 Code's default model (defaultModelSelection.model)"
 T3_CODE_REPLACE_MODEL=false
-T3_CODE_EFFORT="medium"
+T3_CODE_EFFORT="high"
 T3_CODE_EFFORT_NAME="T3 Code's default effort (defaultModelSelection.options effort)"
 T3_CODE_REPLACE_EFFORT=false
 T3_CODE_SERVER_SETTINGS_NAME="server settings (model, Claude Backup and Antigravity providers, threads, setup actions, cleanup, merge, writing style)"

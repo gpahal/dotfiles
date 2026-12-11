@@ -10,7 +10,7 @@ source "$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/common.sh
 # shellcheck source=lib/runner.sh
 source "$DOTFILES_DIR/lib/runner.sh"
 
-AI_STEPS=(claude-code claude-desktop codex t3-code skills)
+AI_STEPS=(claude-code claude-desktop codex antigravity t3-code skills)
 # On the Mac, OrbStack provides Docker, and the homebrew step installs Chrome and Logi Options+
 MACOS_STEPS=(homebrew runtimes git lazygit ssh zsh vim tmux ghostty zed stream-deck hammerspoon vicinae
     editorconfig heavy macos ntfy "${AI_STEPS[@]}" manual-steps)

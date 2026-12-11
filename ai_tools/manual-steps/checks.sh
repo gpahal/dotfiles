@@ -40,6 +40,10 @@ claude_signed_in_now() {
         [ "$(claude_code_signed_in "$claude" "$CLAUDE_CODE_BACKUP_HOME")" == true ]
 }
 
+antigravity_signed_in() {
+    step_check ai_tools/antigravity/install.sh agy_signed_in
+}
+
 codex_signed_in() {
     local codex="${HOMEBREW_PREFIX:+$HOMEBREW_PREFIX/bin/codex}"
     [ -n "$codex" ] && [ -x "$codex" ] && "$codex" login status &>/dev/null
@@ -89,6 +93,7 @@ ai_sudo_work_done() {
     fi
     manual_part "bubblewrap" apt_installed bubblewrap
     manual_part "Codex's sandbox" step_check ai_tools/codex/install.sh bwrap_works
+    manual_part "agy's sandbox" step_check ai_tools/antigravity/install.sh agy_sandbox_ready
     [ -x "${T3[0]}" ] || manual_part "libatomic1" apt_installed libatomic1
     manual_parts_result
 }

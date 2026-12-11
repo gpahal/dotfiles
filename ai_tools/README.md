@@ -1,6 +1,6 @@
 # AI tools
 
-Setup for [Claude Code](#claude-code), the Claude desktop app, [Codex](#codex) CLI, and [T3 Code](#t3-code), on the laptop (macOS) and the desktop ([Ubuntu](#ubuntu-1)), with their [privacy](#privacy) settings, [user-level instructions](#user-level-instructions), and [skills](#skills).
+Setup for [Claude Code](#claude-code), the Claude desktop app, [Codex](#codex) CLI, [Antigravity](#antigravity), and [T3 Code](#t3-code), on the laptop (macOS) and the desktop ([Ubuntu](#ubuntu-1)), with their [privacy](#privacy) settings, [user-level instructions](#user-level-instructions), and [skills](#skills).
 
 The laptop is the MacBook Pro, and the desktop the Ubuntu machine, as the [main README](../README.md) says.
 
@@ -18,7 +18,7 @@ bash setup.sh codex skills # only these steps
 bash setup.sh --status ai  # report only
 ```
 
-The steps, in order, are `claude-code`, `claude-desktop`, `codex`, `t3-code`, `skills`, and `manual-steps`. Ubuntu Server skips the desktop apps. Each is `ai_tools/<step>/install.sh`, apart from `manual-steps`, which prints every manual step left, these last. `bash setup.sh claude` runs `claude-code` and `claude-desktop`.
+The steps, in order, are `claude-code`, `claude-desktop`, `codex`, `antigravity`, `t3-code`, `skills`, and `manual-steps`. Ubuntu Server skips the desktop apps. Each is `ai_tools/<step>/install.sh`, apart from `manual-steps`, which prints every manual step left, these last. `bash setup.sh claude` runs `claude-code` and `claude-desktop`.
 
 They work like the rest of [`setup.sh`](../README.md#how-setup-works). A model, effort, status line, or notification channel you set is kept unless you agree to replace it. The steps skip the Claude and T3 Code apps' settings while the apps run, since the apps overwrite them. On macOS they first ask to quit the apps, so run setup from Ghostty, not T3 Code. They add no MCP servers.
 
@@ -29,7 +29,7 @@ They work like the rest of [`setup.sh`](../README.md#how-setup-works). A model, 
 `upgrade-ai-tools` (or `just upgrade-ai-tools`), which `upgrade` runs, updates what's installed and lists failed stages. It picks the checkout as [`upgrade` does](../README.md#updating).
 
 - `claude update`.
-- The Claude and T3 Code casks unless running, and the Codex CLI.
+- The Claude, T3 Code, and Antigravity casks unless running, and the Codex and Antigravity CLIs.
 - Claude Code plugins, printing each marketplace commit and plugin version before and after for review, since plugins can add hooks.
 - `t3 update` on Ubuntu, asking before restarting the service.
 - `codex plugin marketplace upgrade`.
@@ -106,9 +106,24 @@ On macOS the file also gets the ChatGPT app's `[desktop]` settings **(script)**.
 
 **Subagents (script).** [`codex/subagent-hook.sh`](./codex/subagent-hook.sh), added to `~/.codex/hooks.json`, starts an Astra session's subagents on Sol at the session's effort, unless the agent names a model. Under any other model they keep that model. Codex runs it only after you trust it in `/hooks` (see [Manual steps](#manual-steps)).
 
+## Antigravity
+
+Google's [Antigravity](https://antigravity.google/) runs on your Google AI subscription. The `agy` CLI installs with brew on both OSes, and on macOS so does the Antigravity app **(script)**. On Ubuntu, the app on the laptop can open the desktop over SSH. Brew updates both, so `agy update` isn't needed.
+
+### Settings
+
+- **Defaults.** `agy` starts in auto mode, which runs commands in its sandbox and asks before risky ones outside it. The script leaves the mode and model at `agy`'s defaults, since `agy` drops a setting equal to its default.
+- **Settings (script).** In `~/.gemini/antigravity-cli/settings.json`: notifications on, feedback surveys off, context and quota usage around the prompt, and `~/Dev` and its git repos trusted, as for [Claude Code](#settings). Entries you add stay.
+- **Instructions and skills.** `agy` reads [`~/.gemini/AGENTS.md`](#user-level-instructions) and the skills in `~/.agents/skills`.
+- **Sandbox (script).** On Ubuntu, AppArmor stops programs making the user namespaces `agy`'s sandbox needs, so without help auto mode is off. The script adds the profile `/etc/apparmor.d/antigravity-cli`, which lets `agy`'s binary alone make them.
+
+### Logins
+
+`agy` keeps its login in the keyring, or over SSH in `~/.gemini/antigravity-cli/antigravity-oauth-token`, so on Ubuntu sign in over SSH. The app shares the CLI's login. T3 Code signs in to Antigravity on its own; see [T3 Code](#t3-code).
+
 ## T3 Code
 
-[T3 Code](https://t3.codes/) runs the `claude` and `codex` CLIs, so their settings and skills apply there. The `t3-code` cask auto-updates, and a LaunchAgent opens T3 Code at login with telemetry off **(script)**.
+[T3 Code](https://t3.codes/) runs the `claude`, `codex`, and `agy` CLIs, so their settings and skills apply there. The `t3-code` cask auto-updates, and a LaunchAgent opens T3 Code at login with telemetry off **(script)**.
 
 ### Mobile
 
@@ -127,6 +142,7 @@ Merged into `~/.t3/userdata/settings.json` and `client-settings.json` **(script)
 
 - New threads use Claude Opus 5.5 at medium effort, in auto mode, each in a worktree under `~/.t3/worktrees`. Your own model or effort is kept.
 - A **Claude Backup** provider runs Claude Code on the backup account's `~/.claude-backup`, beside T3 Code's own **Claude**, which uses `~/.claude`. `claude-use` picks which one new threads use; see [Two accounts](#two-accounts).
+- The **Antigravity** provider is on, unless you turn it off. T3 Code runs `agy` in a profile of its own, with your `~/.gemini/AGENTS.md` and skills, and signs in to Antigravity in **Settings**, apart from `agy`.
 - Worktree setup actions that existed when the script ran block the agent; a later one needs `"async": false`.
 - T3 removes its worktrees 30 days after last activity, 15 after settling, after merge, or when their last thread is deleted, skipping ones in use or with uncommitted or untracked files. Ignored files such as `.env` go too, unless **Settings → Storage → Keep worktrees with local changes** is **Any local files**.
 - Projects auto-pull, threads settle after 10 idle days, and PRs squash-merge with agent credits removed, concise titles, and bullet-point descriptions.
@@ -145,23 +161,24 @@ Turn off training by hand:
 
 - **Claude.** [claude.ai → Settings → Privacy](https://claude.ai/settings/data-privacy-controls).
 - **ChatGPT and Codex.** **Settings → Data controls → Improve the model for everyone**, and **Include environments** on chatgpt.com/codex.
+- **Antigravity.** In `agy`, run `/config` and turn off **Enable Telemetry**. Google saves it with your account, so once covers every machine.
 - Don't rate replies: a rating sends the whole conversation.
 
 The script turns off Claude Code's error reporting, surveys, and feedback, Codex's analytics and feedback, and T3 Code's telemetry **(script)**. Claude Code's usage telemetry stays on, since features need its [feature flags](https://code.claude.com/docs/en/env-vars#features-that-need-feature-flag-fetching).
 
 ## User-level instructions
 
-[`user-instructions.md`](./user-instructions.md) is copied to `~/.claude/CLAUDE.md`, `~/.claude-backup/CLAUDE.md`, and `~/.codex/AGENTS.md` **(script)**. Edit the repo copy and re-run `bash setup.sh claude-code codex`.
+[`user-instructions.md`](./user-instructions.md) is copied to `~/.claude/CLAUDE.md`, `~/.claude-backup/CLAUDE.md`, `~/.codex/AGENTS.md`, and `~/.gemini/AGENTS.md` **(script)**. Edit the repo copy and re-run `bash setup.sh claude-code codex antigravity`.
 
 ## Skills
 
 [`skills`](./skills/README.md) holds agent skills, with an example of each in [`EXAMPLES.md`](./skills/EXAMPLES.md).
 
-The `skills` step copies each into `~/.agents/skills` and links it from `~/.claude/skills` and `~/.claude-backup/skills` **(script)**, deleting every other entry in them except dot-entries and Claude Code's `synced`. `--status` lists what it would delete. Edit skills in the repo and re-run the step. `code-review` replaces Claude Code's bundled one, and the `code-review-council` and loop skills need both `claude` and `codex` signed in.
+The `skills` step copies each into `~/.agents/skills`, where `agy` finds them, and links it from `~/.claude/skills` and `~/.claude-backup/skills` **(script)**, deleting every other entry in them except dot-entries and Claude Code's `synced`. `--status` lists what it would delete. Edit skills in the repo and re-run the step. `code-review` replaces Claude Code's bundled one, and the `code-review-council` and loop skills need both `claude` and `codex` signed in.
 
 ## Ubuntu
 
-The same steps, without computer use. The `codex` step installs `bubblewrap` and, if needed, loads AppArmor's bwrap profile **(script)**; test with `codex sandbox -- /bin/true`. The `claude-code` step installs `bubblewrap` and `socat` for Claude Code's sandbox and, if the sandbox can't start, adds rules to `/etc/apparmor.d/local` that let its helper make a user namespace **(script)**. Any program in `~/.local/share/claude/versions` gets the same exception. Check with `bash setup.sh claude-code --status`. Codex keeps MCP OAuth tokens in `~/.codex/.credentials.json`, readable only by you, since the keyring is locked over SSH **(script)**.
+The same steps, without computer use. The `codex` step installs `bubblewrap` and, if needed, loads AppArmor's bwrap profile **(script)**; test with `codex sandbox -- /bin/true`. The `claude-code` step installs `bubblewrap` and `socat` for Claude Code's sandbox and, if the sandbox can't start, adds rules to `/etc/apparmor.d/local` that let its helper make a user namespace **(script)**. Any program in `~/.local/share/claude/versions` gets the same exception. Check with `bash setup.sh claude-code --status`. The `antigravity` step adds an AppArmor profile so `agy`'s sandbox can start **(script)**; see [Settings](#settings-2). Codex keeps MCP OAuth tokens in `~/.codex/.credentials.json`, readable only by you, since the keyring is locked over SSH **(script)**.
 
 ### Notifications over SSH
 
@@ -188,6 +205,8 @@ One T3 Code server runs as a service, so the laptop and phone share it. Never st
    - Run `claude-main auth login`, then `claude-backup auth login`, signing in with the backup account. `claude-use` picks the one that `claude` and new T3 Code threads use; see [Two accounts](#two-accounts).
    - Sign in to the Claude app, and open T3 Code once.
    - Run `codex login`.
+   - Run `agy login`. The Antigravity app shares its login.
+   - In T3 Code's **Settings**, sign in to Antigravity. T3 Code keeps this login apart from `agy`'s.
 2. **Codex subagent hook.** In Codex, run `/hooks` and trust the `PreToolUse` hook `~/.codex/hooks/subagent-hook.sh`. See [Settings](#settings-1).
 3. **Notifications.** In **System Settings → Notifications**, allow notifications with the **Persistent** style for:
    - Claude and T3 Code. `manual-steps` opens the ones it can tell aren't set.
@@ -203,26 +222,28 @@ One T3 Code server runs as a service, so the laptop and phone share it. Never st
 
 Over SSH, logins print a link to open on the laptop.
 
-1. **Sudo work.** If setup ran without a terminal, run `bash setup.sh claude-desktop codex t3-code` from one.
+1. **Sudo work.** If setup ran without a terminal, run `bash setup.sh claude-desktop codex antigravity t3-code` from one.
 2. **Claude Code.** `claude-main auth login`, then `claude-backup auth login`, signing in with the backup account.
 3. **Codex.** Turn on device code login in ChatGPT's **Settings → Security**, then `codex login --device-auth`.
 4. **Codex subagent hook.** In Codex, run `/hooks` and trust the `PreToolUse` hook `~/.codex/hooks/subagent-hook.sh`. See [Settings](#settings-1).
-5. **Claude in Chrome.** At the desktop, see [Browser (Claude in Chrome)](#browser-claude-in-chrome).
-6. **T3 Code.** Connect to the [service](#t3-code-on-ubuntu):
+5. **Antigravity.** Over SSH, run `agy login`, open the link on the laptop, and paste the code it shows.
+6. **Claude in Chrome.** At the desktop, see [Browser (Claude in Chrome)](#browser-claude-in-chrome).
+7. **T3 Code.** Connect to the [service](#t3-code-on-ubuntu):
    - `t3 connect --headless` (open the link on the laptop), `t3 connect publish`, then `t3 service restart`.
    - On the phone, steps 3 to 5 of [Mobile](#mobile).
    - In the Tailscale admin console, turn on **HTTPS Certificates** under **DNS**.
    - Run `t3 pair --tailscale` and paste the link in T3 Code on the laptop (**Settings → Connections → Add environment**). Don't use T3 Code's SSH connection type, which can start a second server.
+   - In T3 Code on the laptop, open the service's **Settings** and sign in to Antigravity. T3 Code keeps this login apart from `agy`'s.
    - After an agent first opens T3 Code's browser, re-run `bash setup.sh t3-code`. If it says the browser needs root, check `~/.local/bin/t3` is yours, then `sudo ~/.local/bin/t3 browser setup`.
    - At the desktop, run `t3 pair` and paste the link in the T3 Code app (**Settings → Connections → Add environment**).
-7. **Claude app.** At the desktop, open Claude and sign in.
+8. **Claude app.** At the desktop, open Claude and sign in.
 
 ## Check it works
 
 ### macOS
 
-- `command -v claude codex` prints two paths.
-- `claude -p 'say ok'` and `codex exec --skip-git-repo-check 'say ok'` answer.
+- `command -v claude codex agy` prints three paths.
+- `claude -p 'say ok'`, `codex exec --skip-git-repo-check 'say ok'`, and `agy -p 'say ok'` answer.
 - `bash scripts/test-notification.sh` shows a notification.
 - A commit from a T3 Code thread is signed.
 - In a scratch repo under `~/Dev`, `claude -w test` starts in a worktree under `~/.worktrees`.
@@ -232,8 +253,8 @@ Over SSH, logins print a link to open on the laptop.
 
 Over SSH from the laptop:
 
-- `command -v claude codex t3` prints three paths.
-- `claude -p 'say ok'` and `codex exec --skip-git-repo-check 'say ok'` answer.
+- `command -v claude codex agy t3` prints four paths.
+- `claude -p 'say ok'`, `codex exec --skip-git-repo-check 'say ok'`, and `agy -p 'say ok'` answer.
 - In tmux, `bash scripts/test-notification.sh` notifies on the laptop.
 - After a reboot, `systemctl --user status t3code` is `active (running)`, T3 Code on the laptop reconnects, and an agent can run `docker ps`.
 
@@ -246,7 +267,7 @@ At the desktop, the T3 Code app shows the service's threads, and Claude opens si
 
 ## Maintenance
 
-The `claude-code` step keeps its settings in `~/.claude` and the backup account's `~/.claude-backup`, and fails if `CLAUDE_CONFIG_DIR` points anywhere else. The `codex` step keeps its settings in `~/.codex`, and fails if `CODEX_HOME` points elsewhere.
+The `claude-code` step keeps its settings in `~/.claude` and the backup account's `~/.claude-backup`, and fails if `CLAUDE_CONFIG_DIR` points anywhere else. The `codex` step keeps its settings in `~/.codex`, and fails if `CODEX_HOME` points elsewhere. The `antigravity` step keeps its own in `~/.gemini`, and fails if `GEMINI_HOME` points elsewhere.
 
 These apps don't document every key the steps write, and they update often, so the repo assumes the latest version of each and checks the keys instead:
 
@@ -255,6 +276,7 @@ These apps don't document every key the steps write, and they update often, so t
 | Claude Code | `scripts/check-ai-settings.sh`, which looks for each key in [`scripts/claude-settings-keys.txt`](../scripts/claude-settings-keys.txt) in the installed CLI |
 | Codex | `scripts/check-ai-settings.sh`, with `codex doctor` |
 | T3 Code | `scripts/check-t3-settings.sh`, against the latest release's settings schema |
+| Antigravity CLI | The `antigravity` step's `--status`, which looks for each key it sets in the installed `agy` |
 | Claude desktop app, ChatGPT app if installed, and T3 Code app on Ubuntu | Each step's `--status`, which looks for the keys it sets in the installed app |
 
 CI runs both scripts weekly against the latest releases. When one fails or `--status` reports a missing key, fix the step.

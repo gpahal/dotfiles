@@ -28,6 +28,13 @@ MD
         --check codex_signed_in "Signed in to Codex" <<'MD'
 Run `codex login`.
 MD
+    manual_step macos antigravity-login --parent logins --bullet --elsewhere \
+        --check antigravity_signed_in "Signed in to Antigravity" <<'MD'
+Run `agy login`. The Antigravity app shares its login.
+MD
+    manual_step macos t3-antigravity --parent logins --bullet <<'MD'
+In T3 Code's **Settings**, sign in to Antigravity. T3 Code keeps this login apart from `agy`'s.
+MD
     manual_step macos codex-hook --check codex_hook_trusted "Codex's subagent hook trusted" <<'MD'
 **Codex subagent hook.** In Codex, run `/hooks` and trust the `PreToolUse` hook `~/.codex/hooks/subagent-hook.sh`. See [Settings](#settings-1).
 MD
@@ -64,7 +71,7 @@ MD
 
     manual_group ubuntu "${group:+**$group.** }Over SSH, logins print a link to open on the laptop."
     manual_step ubuntu sudo-work --check ai_sudo_work_done "The AI tools' sudo changes made" <<'MD'
-**Sudo work.** If setup ran without a terminal, run `bash setup.sh claude-desktop codex t3-code` from one.
+**Sudo work.** If setup ran without a terminal, run `bash setup.sh claude-desktop codex antigravity t3-code` from one.
 MD
     manual_step ubuntu claude-login --elsewhere --check claude_signed_in "Signed in to both Claude Code accounts" <<'MD'
 **Claude Code.** `claude-main auth login`, then `claude-backup auth login`, signing in with the backup account.
@@ -74,6 +81,9 @@ MD
 MD
     manual_step ubuntu codex-hook --check codex_hook_trusted "Codex's subagent hook trusted" <<'MD'
 **Codex subagent hook.** In Codex, run `/hooks` and trust the `PreToolUse` hook `~/.codex/hooks/subagent-hook.sh`. See [Settings](#settings-1).
+MD
+    manual_step ubuntu antigravity-login --elsewhere --check antigravity_signed_in "Signed in to Antigravity" <<'MD'
+**Antigravity.** Over SSH, run `agy login`, open the link on the laptop, and paste the code it shows.
 MD
     manual_step ubuntu claude-in-chrome \
         --check claude_in_chrome "Claude in Chrome's extension installed, and claude --chrome run" <<'MD'
@@ -98,6 +108,9 @@ MD
     manual_step ubuntu t3-mac-paired --parent t3-code --bullet \
         --check t3_mac_paired "T3 Code on the laptop paired with the service" <<'MD'
 Run `t3 pair --tailscale` and paste the link in T3 Code on the laptop (**Settings → Connections → Add environment**). Don't use T3 Code's SSH connection type, which can start a second server.
+MD
+    manual_step ubuntu t3-antigravity --parent t3-code --bullet <<'MD'
+In T3 Code on the laptop, open the service's **Settings** and sign in to Antigravity. T3 Code keeps this login apart from `agy`'s.
 MD
     manual_step ubuntu t3-browser --parent t3-code --bullet --elsewhere \
         --check t3_browser_ready "T3 Code's browser can run in Chrome's sandbox" <<'MD'

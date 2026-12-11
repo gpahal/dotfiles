@@ -70,7 +70,7 @@ for state in on off; do
     assert_contains "$RUN_OUTPUT" "missing    ufw filters IPv6"
     assert_exit 1 main
     assert_contains "$RUN_OUTPUT" "ufw doesn't filter IPv6"
-    if grep '^sudo ufw' "$STUB_LOG" | grep -qv '^sudo ufw status'; then
+    if grep '^sudo ufw' "$STUB_LOG" | grep -v '^sudo ufw status' > /dev/null; then
         fail "the step changed ufw with IPV6=no ($state):"
         _show "$(grep '^sudo ufw' "$STUB_LOG")"
     fi

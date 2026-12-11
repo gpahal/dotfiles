@@ -260,7 +260,7 @@ vicinae_hotkey() {
 }
 
 input_switch_free() {
-    ! gsettings_list "$INPUT_SOURCE_SCHEMA" "$INPUT_SOURCE_KEY" | grep -qxF "$VICINAE_KEYS"
+    ! grep -qxF "$VICINAE_KEYS" <<< "$(gsettings_list "$INPUT_SOURCE_SCHEMA" "$INPUT_SOURCE_KEY")"
 }
 
 # Keeps the layout switch's other keys, such as XF86Keyboard

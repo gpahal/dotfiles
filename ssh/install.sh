@@ -79,7 +79,7 @@ host_star_missing() {
 
 ignore_unknown_at_top() {
     is_macos || return 1
-    host_star_settings | grep -qx ignoreunknown-top
+    grep -qx ignoreunknown-top <<< "$(host_star_settings)"
 }
 
 # Appended, so earlier blocks win. No IdentityFile: it would replace ssh's default identities.

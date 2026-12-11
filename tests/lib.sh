@@ -38,13 +38,17 @@ setup_sandbox() {
     # Stubs read it at run time
     export SANDBOX
     trap _sandbox_exit EXIT
-    # GIT_* from a hook or worktree would point git at the real repo or add config
-    for var in $(compgen -e | grep -E '^(XDG_|DOTFILES_|GIT_)' || true); do
+    # GIT_* from a hook or worktree would point git at the real repo or add config. HEAVY_* and
+    # the worker counts heavy exports would make a suite run under heavy look like a heavy job.
+    for var in $(compgen -e | grep -E '^(XDG_|DOTFILES_|GIT_|HEAVY_)' || true); do
         unset "$var"
     done
     unset CDPATH BASH_ENV TMUX TMUX_PANE ZDOTDIR CODEX_HOME CLAUDE_CONFIG_DIR SSH_AUTH_SOCK \
         SSH_USER_AUTH SSH_CONNECTION SSH_CLIENT SSH_TTY MISE_DATA_DIR MISE_CONFIG_DIR \
-        MISE_GLOBAL_CONFIG_FILE MISE_STATE_DIR MISE_CACHE_DIR ATUIN_HOME ATUIN_CONFIG_DIR
+        MISE_GLOBAL_CONFIG_FILE MISE_STATE_DIR MISE_CACHE_DIR ATUIN_HOME ATUIN_CONFIG_DIR \
+        CARGO_BUILD_JOBS OMP_NUM_THREADS OPENBLAS_NUM_THREADS MKL_NUM_THREADS NUMEXPR_NUM_THREADS \
+        RAYON_NUM_THREADS GOMAXPROCS PYTEST_XDIST_AUTO_NUM_WORKERS CMAKE_BUILD_PARALLEL_LEVEL \
+        CTEST_PARALLEL_LEVEL
     # A test that clones rewrites the url to a local repo
     export GIT_CONFIG_NOSYSTEM=1 GIT_ALLOW_PROTOCOL=file
     # The sandbox has no git identity
@@ -520,7 +524,7 @@ in_terminal_available() {
     if [[ "$OSTYPE" == darwin* ]]; then
         command -v script &> /dev/null
     else
-        script --version 2> /dev/null | grep -q util-linux
+        grep -q util-linux <<< "$(script --version 2> /dev/null)"
     fi
 }
 

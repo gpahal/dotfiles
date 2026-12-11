@@ -152,7 +152,7 @@ missing_mas_apps() {
         if [[ "$name" == *" optional" ]]; then
             name="${name% optional}" kind=optional
         fi
-        printf '%s\n' "$installed" | grep -qxF "$id" || printf '%s %s %s\n' "$kind" "$id" "$name"
+        grep -qxF "$id" <<< "$installed" || printf '%s %s %s\n' "$kind" "$id" "$name"
     done
 }
 

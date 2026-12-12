@@ -1,9 +1,9 @@
 #!/bin/bash
 set -euo pipefail
 
-# Run one reviewer through the Claude Code or Codex CLI, read-only unless --write, and save its
-# final answer.
-# Usage: run-reviewer.sh [--write <worktree>] <claude|codex> <model> <effort> <prompt-file> <out-file>
+# Run one reviewer through the Claude Code, Codex, or Antigravity CLI, read-only unless --write, and
+# save its final answer.
+# Usage: run-reviewer.sh [--write <worktree>] <claude|codex|antigravity> <model> <effort> <prompt-file> <out-file>
 #
 # Run it from inside the repo under review: the reviewer works from the repo's root. Claude runs
 # in restricted mode, which confines its file tools to the repo and the prompt file's directory
@@ -13,6 +13,23 @@ set -euo pipefail
 # Codex runs in its read-only sandbox, which blocks writes but not reads. It skips the user's
 # config.toml and rules files, so no MCP servers, plugins, or auto-reviewer load, and it never
 # asks for approval, so a command the sandbox blocks stays blocked.
+# Antigravity (agy) gets read_file, web search, and commands in its terminal sandbox, which keeps
+# the root and $HOME read-only, apart from caches, and has no network. It leaves /tmp writable, so
+# the prompt file and the out-file must sit under ~/.local/state/code-review-council. Its settings
+# for the run allow every command, so the guards run first: an allowed command runs unsandboxed
+# when it sets BypassSandbox, or when the sandbox can't start, as under Ubuntu's AppArmor
+# user-namespace restriction without the antigravity step's profile. The antigravity step's
+# reviewer hook, which DOTFILES_AGY_REVIEWER=1 turns on, denies the bypass and every tool but a few,
+# so agy runs only once ~/.gemini/config/hooks.json runs the hook for every tool, the hook answers
+# a bypass with a deny, and a run with no model call shows the sandbox starting. agy offers no
+# way to see a hook fire without a model call, so the hook logs each call it judges: a run whose
+# log shows no call, which can only mean agy skipped the hook, since the first call reads the
+# prompt file, or whose agy log shows the sandbox off, counts as failed. The settings also deny
+# file writes, MCP tools, URL fetches, and reads of the out-file's directory, though a command can
+# still read any file. The prompt file's directory gets a read rule rather than a place in agy's
+# workspace, which would make it the commands' working directory. Headless agy ends
+# the run when a tool would ask for approval, so nothing is left to ask. agy saves the run as a
+# conversation, as it saves every run.
 # Both need network access to reach their model, so a sandboxed caller must run this outside the
 # sandbox. The out-file goes outside the prompt file's directory and the repo, so Claude can't
 # read another run's answer, and Codex, which can read anything, won't come across one while
@@ -30,7 +47,7 @@ set -euo pipefail
 # through its commands.
 
 usage() {
-    echo "usage: run-reviewer.sh [--write <worktree>] <claude|codex> <model> <effort> <prompt-file> <out-file>" >&2
+    echo "usage: run-reviewer.sh [--write <worktree>] <claude|codex|antigravity> <model> <effort> <prompt-file> <out-file>" >&2
     exit 2
 }
 worktree=""
@@ -46,8 +63,12 @@ model="$2"
 effort="$3"
 prompt="$4"
 out="$5"
+if [[ -n "$worktree" && "$family" == antigravity ]]; then
+    echo "run-reviewer.sh: antigravity can't run with --write, since agy's sandbox can't confine writes to the worktree" >&2
+    exit 2
+fi
 
-# Both CLIs accept these five efforts, so one list covers both families.
+# Every CLI accepts these five efforts, apart from Gemini's models, which stop at xhigh.
 case "$effort" in
     low | medium) default_timeout=1800 ;;
     high | xhigh | max) default_timeout=3600 ;;
@@ -92,7 +113,7 @@ esac
 real() {
     CDPATH='' cd "$1" && pwd -P
 }
-# A JSON or TOML string, for a path the --write checks let through
+# A JSON or TOML string, for a path the checks before each use let through
 quoted() {
     printf '"%s"' "$1"
 }
@@ -142,12 +163,73 @@ if [[ -n "$worktree" ]]; then
     esac
     dir="$wt"
 fi
+agy_hooks="$HOME/.gemini/config/hooks.json"
+agy_hook="$HOME/.gemini/antigravity-cli/hooks/reviewer-hook.sh"
+# Whether agy's log shows its terminal sandbox on
+agy_sandboxed() {
+    grep -q "enabling terminal sandbox" "$1" 2>/dev/null && ! grep -q "Terminal sandbox unavailable" "$1"
+}
+if [[ "$family" == antigravity ]]; then
+    state="$HOME/.local/state/code-review-council"
+    state_real="$(real "$state" 2>/dev/null)" || state_real=""
+    for path in "$prompt_dir" "$out_dir"; do
+        case "$(real "$path")/" in
+            "$state_real"/?*) [[ -n "$state_real" ]] && continue ;;
+        esac
+        echo "run-reviewer.sh: '$path' isn't under $state, so agy's sandbox could write there. Make the prompt's and the answers' directories there." >&2
+        exit 2
+    done
+    # agy's settings name both directories in JSON strings, inside rules' parentheses
+    case "$out_real$prompt_dir" in
+        *[[:cntrl:]\\\"\(\)]*)
+            echo "run-reviewer.sh: the prompt's or the out-file's directory has a backslash, a double quote, a parenthesis, or a control character in it" >&2
+            exit 2
+            ;;
+    esac
+    if [[ -n "${GEMINI_HOME:-}" && "$GEMINI_HOME" != "$HOME/.gemini" ]]; then
+        echo "run-reviewer.sh: GEMINI_HOME points away from ~/.gemini, where the antigravity step puts the reviewer hook" >&2
+        exit 2
+    fi
+    if ! command -v jq &>/dev/null ||
+        ! jq -e --arg hook "$agy_hook" \
+            'any(.hooks.PreToolUse[]? | select(.matcher == ".*") | .hooks[]?; .command == $hook)' \
+            "$agy_hooks" &>/dev/null ||
+        ! DOTFILES_AGY_REVIEWER=1 "$agy_hook" <<<'{"toolCall": {"name": "run_command", "args": {"BypassSandbox": true}}}' 2>/dev/null |
+        jq -e '.decision == "deny"' &>/dev/null; then
+        echo "run-reviewer.sh: the reviewer hook in ~/.gemini/config/hooks.json doesn't deny sandbox bypass. Run: bash setup.sh antigravity" >&2
+        exit 2
+    fi
+    [[ "$effort" != max ]] || effort=xhigh
+    # An empty agentMode is Default, where the workspace stays read-only in the sandbox: headless
+    # runs otherwise start in Auto. request-review overrides a user's always-proceed.
+    settings="{\"agentMode\":\"\",\"toolPermission\":\"request-review\",\"enableTerminalSandbox\":true,\"permissions\":{\"allow\":[\"command(*)\",\"read_file(${prompt_dir})\"],\"deny\":[\"write_file(*)\",\"mcp(*)\",\"read_url(*)\",\"read_file(${out_real%/})\"]}}"
+    # Of the user's own directories, the sandbox shows commands only the workspace, so a linked
+    # worktree's git needs the repo's .git added, read-only like the rest
+    agy_dirs=()
+    common="$(real "$(git rev-parse --path-format=absolute --git-common-dir)")"
+    case "$common/" in
+        "$(real "$root")"/*) ;;
+        *) agy_dirs=(--add-dir "$common") ;;
+    esac
+    # /usage makes no model call, but starts the session that sets up the sandbox
+    probe="$out.probe.log"
+    rm -f "$probe"
+    (cd "$root" && agy --sandbox --settings "$settings" --log-file "$probe" --print /usage) \
+        </dev/null >/dev/null 2>&1 || true
+    if ! agy_sandboxed "$probe"; then
+        grep -h "Terminal sandbox unavailable" "$probe" >&2 2>/dev/null || true
+        rm -f "$probe"
+        echo "run-reviewer.sh: agy's terminal sandbox doesn't start here, so its commands would run unsandboxed. Run: bash setup.sh antigravity" >&2
+        exit 2
+    fi
+    rm -f "$probe"
+fi
 # The flag check in scripts/check-ai-settings.sh reads each family's flags from its case branch
 writable=false
 [[ -z "$worktree" ]] || writable=true
 
 # A retry reuses the same out-file, so clear the last attempt's answer first.
-rm -f "$out" "$log"
+rm -f "$out" "$log" "$out.agy.log" "$out.hook.log"
 
 fail() {
     echo "run-reviewer.sh: $1" >&2
@@ -195,8 +277,18 @@ case "$family" in
             --output-last-message "$out" - \
             <"$prompt" >"$log" 2>&1 &
         ;;
+    antigravity)
+        [[ "$effort" != max ]] || effort=xhigh
+        # agy takes its prompt only as an argument, so it gets the prompt file's path
+        (cd "$dir" && DOTFILES_AGY_REVIEWER=1 DOTFILES_AGY_REVIEWER_AUDIT="$out.hook.log" \
+            exec agy --model "$model" --effort "$effort" --sandbox \
+            --settings "$settings" --log-file "$out.agy.log" ${agy_dirs[@]+"${agy_dirs[@]}"} \
+            --disable-slash-commands --output-format text \
+            --print "Read the file $prompt and do what it says." \
+            </dev/null >"$out" 2>"$log") &
+        ;;
     *)
-        echo "run-reviewer.sh: unknown family '$family' (want claude or codex)" >&2
+        echo "run-reviewer.sh: unknown family '$family' (want claude, codex, or antigravity)" >&2
         exit 2
         ;;
 esac
@@ -238,9 +330,19 @@ cleanup
 trap - EXIT INT TERM HUP
 
 if [[ $status -ne 0 ]]; then
-    # claude -p prints some errors to stdout, which went to the out-file.
-    [[ "$family" == claude && -s "$out" ]] && cat "$out" >>"$log"
+    # claude -p and agy --print can print errors to stdout, which went to the out-file.
+    [[ "$family" != codex && -s "$out" ]] && cat "$out" >>"$log"
     rm -f "$out"
     fail "$family exited with status $status (a status of 143 means it ran past ${timeout}s)"
 fi
 [[ -s "$out" ]] || fail "$family reviewer wrote no answer to '$out'"
+if [[ "$family" == antigravity ]]; then
+    if [[ ! -s "$out.hook.log" ]]; then
+        rm -f "$out"
+        fail "agy didn't run the reviewer hook, so its commands could have left the sandbox. Its answer is dropped. Check ~/.gemini/config/hooks.json with agy's /hooks"
+    fi
+    if ! agy_sandboxed "$out.agy.log"; then
+        rm -f "$out"
+        fail "agy's log doesn't show its terminal sandbox on for the run, so its answer is dropped"
+    fi
+fi

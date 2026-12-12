@@ -1,8 +1,8 @@
 #!/bin/bash
 set -euo pipefail
 
-# Check the claude-code and codex steps' settings, the reviewer flags, and Codex's sandbox against
-# the installed CLIs.
+# Check the claude-code and codex steps' settings, the reviewer flags (agy's only where it's
+# installed), and Codex's sandbox against the installed CLIs.
 # Each doctor must first reject a broken file, so a change in its output can't turn this into a pass.
 # claude doctor skips unknown keys, so each listed key is also given a wrong type for it to report.
 # codex doctor skips unknown [desktop] keys; the codex step's --status checks them in the ChatGPT
@@ -125,12 +125,19 @@ reviewer="$REPO_DIR/ai_tools/skills/engineering/code-review-council/scripts/run-
 help_lists() {
     grep -qE -- "(^|[ ,])$1([ ,=<]|\$)" <<< "$help"
 }
-for family in claude codex; do
-    if [ "$family" == claude ]; then
-        help="$(claude --help < /dev/null 2>&1)" || true
-    else
-        help="$(codex exec --help < /dev/null 2>&1)" || true
-    fi
+for family in claude codex antigravity; do
+    case "$family" in
+        claude) help="$(claude --help < /dev/null 2>&1)" || true ;;
+        codex) help="$(codex exec --help < /dev/null 2>&1)" || true ;;
+        antigravity)
+            # CI doesn't install agy
+            if ! command -v agy &> /dev/null; then
+                echo "  agy isn't installed, so its flags go unchecked"
+                continue
+            fi
+            help="$(agy --help < /dev/null 2>&1)" || true
+            ;;
+    esac
     flags="$(awk -v start="    $family)" '$0 == start { on = 1; next } on && /^ *;;$/ { exit } on' "$reviewer" |
         grep -oE -- '(^|[[:space:]])--?[a-zA-Z][a-zA-Z-]*' | tr -d '[:blank:]' | sort -u)"
     [ -n "$flags" ] || fail "couldn't read the $family flags from run-reviewer.sh"

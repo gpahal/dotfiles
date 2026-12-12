@@ -1,7 +1,9 @@
 #!/bin/bash
 set -euo pipefail
 
-# Install the Antigravity CLI and app, and set the CLI's settings and instructions.
+# Install the Antigravity CLI and app, and set the CLI's settings, instructions, and hook.
+# The hook keeps a Gemini reviewer that code-review-council's run-reviewer.sh starts in agy's
+# terminal sandbox, and does nothing in other sessions.
 # The app is macOS only. agy finds the skills in ~/.agents/skills itself. T3 Code runs agy in a profile of its
 # own, linking ~/.gemini/AGENTS.md into it, and signs in there apart from the CLI; the t3-code step
 # turns its Antigravity provider on.
@@ -29,6 +31,10 @@ STEP_NEEDS="homebrew"
 ANTIGRAVITY_DIR="$HOME/.gemini"
 AGY_SETTINGS="$ANTIGRAVITY_DIR/antigravity-cli/settings.json"
 AGY_INSTRUCTIONS="$ANTIGRAVITY_DIR/AGENTS.md"
+# agy runs user hooks only from config/hooks.json: /hooks lists those in antigravity-cli/hooks.json,
+# but agy never runs them. run-reviewer.sh looks for the hook at these paths.
+AGY_HOOKS="$ANTIGRAVITY_DIR/config/hooks.json"
+AGY_REVIEWER_HOOK="$ANTIGRAVITY_DIR/antigravity-cli/hooks/reviewer-hook.sh"
 # The usage shown around the prompt, as Claude Code's status line shows it
 AGY_USAGE_INDICATORS='["context", "quota", "reset"]'
 # The model, by the label `agy models` shows, which also names its effort. Yours is kept.
@@ -108,6 +114,34 @@ configure_agy() {
 
 user_instructions_files() {
     "$1" "$DOTFILES_DIR/ai_tools/user-instructions.md" "$AGY_INSTRUCTIONS"
+}
+
+reviewer_hook_files() {
+    "$1" "$DOTFILES_DIR/ai_tools/antigravity/reviewer-hook.sh" "$AGY_REVIEWER_HOOK"
+}
+
+# The jq filter setting the reviewer hook, a named hook as agy's docs give it, for every tool.
+# run-reviewer.sh checks for this entry exactly, so it's set whole, "enabled" included.
+agy_hooks_filter() {
+    # shellcheck disable=SC2016 # a jq variable, not a shell one
+    printf '.["dotfiles-reviewer"] = {"enabled": true, "PreToolUse": [{"matcher": ".*", "hooks": [{"type": "command", "command": %s, "timeout": 10}]}]}\n' \
+        "$(jq -n --arg hook "$AGY_REVIEWER_HOOK" '$hook')"
+}
+
+# Registered only once its copy is executable, as agy would otherwise fail every tool call's hook
+register_agy_hook() {
+    local shown
+    shown="$(shown_path "$AGY_HOOKS")"
+    if [ ! -x "$AGY_REVIEWER_HOOK" ]; then
+        echo "  The reviewer hook isn't executable at $(shown_path "$AGY_REVIEWER_HOOK"), so it isn't in $shown." >&2
+        return 1
+    fi
+    if json_applied "$AGY_HOOKS" "$(agy_hooks_filter)"; then
+        echo "  The reviewer hook is already in $shown"
+        return 0
+    fi
+    json_merge "$AGY_HOOKS" "$(agy_hooks_filter)" || return 1
+    echo "  Added the reviewer hook to $shown"
 }
 
 agy_installed() {
@@ -193,6 +227,10 @@ status() {
                     "${AGY_SETTINGS_KEYS[@]}"
         fi
         user_instructions_files status_file
+        reviewer_hook_files status_file
+        if status_require_cmd jq "Reviewer hook in $(shown_path "$AGY_HOOKS")"; then
+            status_check "Reviewer hook in $(shown_path "$AGY_HOOKS")" json_applied "$AGY_HOOKS" "$(agy_hooks_filter)"
+        fi
     fi
     if is_macos; then
         status_item skipped "agy's sandbox: macOS's built-in sandbox needs no setup"
@@ -217,6 +255,9 @@ apply() {
     configure_agy || result=1
     echo "  User-level instructions:"
     user_instructions_files copy_file || result=1
+    echo "  Reviewer hook:"
+    reviewer_hook_files copy_file || result=1
+    register_agy_hook || result=1
     setup_agy_sandbox || result=1
     return "$result"
 }

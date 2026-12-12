@@ -25,7 +25,7 @@ One example per skill. Type `/name` in Claude Code and `$name` in Codex. Everyth
 /code-review-loop
 /code-review-loop --fix
 /code-review-council-loop since main
-/code-review-council-loop with Sonnet and Sol, Sol non-blocking, since main
+/code-review-council-loop with Sonnet and Astra, Astra non-blocking, since main
 /spec-check .scratch/rate-limiter/SPEC.md
 /to-spec the findings I accepted, all but R3
 /build rate-limiter-fixes

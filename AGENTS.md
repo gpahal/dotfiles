@@ -37,7 +37,7 @@ A step that breaks a rule says why in its header, as `homebrew/install.sh` does.
 
 Docs change with the code, in the same commit; `just check` catches most drift. By hand:
 
-- The Claude or Codex models in `claude-code` or `codex`: the Council table in `ai_tools/skills/engineering/code-review-council/SKILL.md`.
+- The Claude, Codex, or Gemini models in `claude-code`, `codex`, or `antigravity`: the Council table in `ai_tools/skills/engineering/code-review-council/SKILL.md`.
 - How an app's settings keys are checked: the table in `ai_tools/README.md` "Maintenance". Name no app version: the repo assumes the latest.
 - What an AI tool's step does: the **(script)** marks in `ai_tools/README.md`.
 - `scripts/upgrade.sh`: "Updating" in README for `upgrade`, and in `ai_tools/README.md` for `upgrade-ai-tools`.

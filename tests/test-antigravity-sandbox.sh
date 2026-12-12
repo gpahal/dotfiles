@@ -3,7 +3,8 @@
 
 # setup_agy_sandbox on Ubuntu, where AppArmor can stop agy's sandbox making user namespaces: no sudo
 # after a no, and after a yes a profile for the cask's binary alone, then a reload; nothing where
-# the restriction is off.
+# the restriction is off. The reviewer hook, which keeps a Gemini reviewer's commands in the
+# sandbox: what it lets through, and its entry in hooks.json beside yours.
 
 # shellcheck source=lib.sh
 source "$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
@@ -49,5 +50,41 @@ answer yes
 assert_exit 0 setup_agy_sandbox
 assert_eq "" "$(sudo_calls)" "sudo calls without the restriction"
 assert_exit 1 test -e "$AGY_APPARMOR_PROFILE"
+
+# hook_call [<env value>] <toolCall JSON>: the hook's decision, or "pass" when it prints nothing
+hook_call() {
+    local out
+    out="$(DOTFILES_AGY_REVIEWER="$1" bash "$REPO_DIR/ai_tools/antigravity/reviewer-hook.sh" <<< "$2")"
+    if [ -z "$out" ]; then echo pass; else jq -r .decision <<< "$out"; fi
+}
+bypass='{"toolCall": {"name": "run_command", "args": {"CommandLine": "ls", "BypassSandbox": true}}}'
+assert_eq pass "$(hook_call "" "$bypass")" "a bypass outside a review"
+assert_eq deny "$(hook_call 1 "$bypass")" "a bypass in a review"
+assert_eq deny "$(hook_call 1 '{"toolCall": {"name": "run_command", "args": {"BypassSandbox": "yes"}}}')" "a bypass that isn't false"
+assert_eq pass "$(hook_call 1 '{"toolCall": {"name": "run_command", "args": {"CommandLine": "ls"}}}')" "a sandboxed command"
+assert_eq pass "$(hook_call 1 '{"toolCall": {"name": "read_file", "args": {}}}')" "a read"
+assert_eq deny "$(hook_call 1 '{"toolCall": {"name": "run_workflow", "args": {}}}')" "another tool in a review"
+assert_eq deny "$(hook_call 1 '{"toolCall": {"name": "search_web", "args": {}}}')" "a web search in a review"
+assert_eq deny "$(hook_call 1 'not json')" "a call it can't read"
+# The runner reads the hook's log to tell that agy ran it
+export DOTFILES_AGY_REVIEWER_AUDIT="$SANDBOX/audit"
+hook_call 1 '{"toolCall": {"name": "read_file", "args": {}}}' > /dev/null
+hook_call 1 "$bypass" > /dev/null
+assert_eq "read_file allow,run_command deny" "$(paste -sd, - < "$DOTFILES_AGY_REVIEWER_AUDIT")" "the hook's log"
+unset DOTFILES_AGY_REVIEWER_AUDIT
+
+# The entry joins hooks.json once the copy is executable, beside yours, and switched back on if
+# you switched it off
+mkdir -p "$(dirname "$AGY_HOOKS")"
+jq -n '{mine: {PreToolUse: [{matcher: "read_file", hooks: [{command: "mine.sh"}]}]},
+    "dotfiles-reviewer": {enabled: false}}' > "$AGY_HOOKS"
+assert_exit 1 register_agy_hook
+reviewer_hook_files copy_file > /dev/null
+assert_exit 0 register_agy_hook
+assert_exit 0 register_agy_hook
+assert_eq '["dotfiles-reviewer","mine"] true ".*" "'"$AGY_REVIEWER_HOOK"'" "mine.sh"' \
+    "$(jq -c 'keys, (.["dotfiles-reviewer"] | .enabled, .PreToolUse[0].matcher, .PreToolUse[0].hooks[0].command),
+        .mine.PreToolUse[0].hooks[0].command' "$AGY_HOOKS" | paste -sd' ' -)" \
+    "hooks.json's hooks"
 
 test_done

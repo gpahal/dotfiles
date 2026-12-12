@@ -125,7 +125,7 @@ Google's [Antigravity](https://antigravity.google/) runs on your Google AI subsc
 
 ## T3 Code
 
-[T3 Code](https://t3.codes/) runs the `claude`, `codex`, and `agy` CLIs, so their settings and skills apply there. The `t3-code` cask auto-updates, and a LaunchAgent opens T3 Code at login with telemetry off **(script)**.
+[T3 Code](https://t3.codes/) runs the `claude`, `codex`, and `agy` CLIs, so their settings and skills apply there. Your [instructions](#user-level-instructions) tell agents to start T3 Code child agents in auto mode, since an Antigravity child can otherwise start in auto-accept-edits, which asks before every command. The `t3-code` cask auto-updates, and a LaunchAgent opens T3 Code at login with telemetry off **(script)**.
 
 ### Mobile
 

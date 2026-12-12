@@ -7,6 +7,7 @@
 - Ask before adding a dependency, installing a tool, or reading or editing a `.env` file.
 - Commit, push, open a pull request, or merge only when asked.
 - Leave a subagent's model and effort unset unless I name them. Hooks start it on Opus under Fable, on Sol under Astra, and otherwise on your own model, at your effort.
+- Pass `runtimeMode: "auto"` to every T3 Code `delegate_task` call unless I ask for another mode. An inherited mode drops to `auto-accept-edits` when T3 Code's last check of the provider missed `auto`, and that child asks before every command. If T3 Code refuses `auto`, report the refusal and start no child in a narrower mode.
 - Run parallel tasks in separate worktrees, made with your tool's worktree feature or else `git wt add <name> <base>`.
 - Once a subagent's work is squash-merged into its base branch, remove its worktree and branch: `git wt rm <name>`, then `git branch -D <name>`, or the tool's own cleanup. Leave worktrees of sessions the user started.
 - Squash every merge (`git merge --squash`).

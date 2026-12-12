@@ -120,14 +120,12 @@ reviewer_hook_files() {
     "$1" "$DOTFILES_DIR/ai_tools/antigravity/reviewer-hook.sh" "$AGY_REVIEWER_HOOK"
 }
 
-# The jq filter adding the reviewer hook to hooks.json, for every tool, unless a PreToolUse group for
-# every tool runs it, the test run-reviewer.sh makes
+# The jq filter setting the reviewer hook, a named hook as agy's docs give it, for every tool.
+# run-reviewer.sh checks for this entry exactly, so it's set whole, "enabled" included.
 agy_hooks_filter() {
-    # shellcheck disable=SC2016 # jq variables, not shell ones
-    printf '%s\n' '(.hooks.PreToolUse // []) as $groups
-        | if any($groups[]? | select(.matcher == ".*") | .hooks[]?; .command == "'"$AGY_REVIEWER_HOOK"'") then .
-          else .hooks.PreToolUse = $groups + [{"matcher": ".*",
-              "hooks": [{"type": "command", "command": "'"$AGY_REVIEWER_HOOK"'", "timeout": 10}]}] end'
+    # shellcheck disable=SC2016 # a jq variable, not a shell one
+    printf '.["dotfiles-reviewer"] = {"enabled": true, "PreToolUse": [{"matcher": ".*", "hooks": [{"type": "command", "command": %s, "timeout": 10}]}]}\n' \
+        "$(jq -n --arg hook "$AGY_REVIEWER_HOOK" '$hook')"
 }
 
 # Registered only once its copy is executable, as agy would otherwise fail every tool call's hook

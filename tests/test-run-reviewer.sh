@@ -171,7 +171,7 @@ fi
 [ "${AGY_RUN_SANDBOX:-on}" == on ] || echo "Terminal sandbox unavailable: test" >> "$log"
 [ "${AGY_HOOK:-on}" != on ] || echo "read_file allow" >> "$DOTFILES_AGY_REVIEWER_AUDIT"
 printf "%s\n" "$@" > "$SANDBOX/args"
-echo "${DOTFILES_AGY_REVIEWER:-}" > "$SANDBOX/agy-env"
+echo "${DOTFILES_AGY_REVIEWER:-} $DOTFILES_AGY_REVIEWER_AUDIT" > "$SANDBOX/agy-env"
 echo "No findings."'
 STATE="$HOME/.local/state/code-review-council"
 mkdir -p "$STATE/prompt" "$STATE/answers" "$HOME/.gemini/antigravity-cli/hooks" "$HOME/.gemini/config"
@@ -179,14 +179,20 @@ cp "$PROMPT" "$STATE/prompt/prompt.md"
 AGY_HOOK="$HOME/.gemini/antigravity-cli/hooks/reviewer-hook.sh"
 cp "$REPO_DIR/ai_tools/antigravity/reviewer-hook.sh" "$AGY_HOOK"
 AGY_HOOKS="$HOME/.gemini/config/hooks.json"
-jq -n --arg hook "$AGY_HOOK" '{hooks: {PreToolUse: [{matcher: ".*", hooks: [{type: "command", command: $hook}]}]}}' > "$AGY_HOOKS"
+# The entry the antigravity step sets, which the runner checks for exactly
+(load_script ai_tools/antigravity/install.sh && jq -n "$(agy_hooks_filter)") > "$AGY_HOOKS"
 agy_run() {
     bash "$RUNNER" antigravity gemini-test "$1" "$STATE/prompt/prompt.md" "$STATE/answers/answer.md"
 }
 assert_exit 0 agy_run max
 assert_file_contains "$STATE/answers/answer.md" "No findings."
 assert_eq xhigh "$(after --effort)" "agy's effort for max"
-assert_eq 1 "$(cat "$SANDBOX/agy-env")" "the hook's switch"
+# The commands see the hook's log path, so it isn't beside the answers
+case "$(cat "$SANDBOX/agy-env")" in
+    "1 $STATE/run."*/hook.log) ;;
+    *) fail "the hook's switch and log: $(cat "$SANDBOX/agy-env")" ;;
+esac
+assert_eq "" "$(find "$STATE" -maxdepth 1 -name 'run.*')" "the hook's log after a run"
 assert_file_contains "$ARGS" --sandbox
 assert_eq '"" "request-review" ["command(*)","read_file('"$STATE"'/prompt)"] ["write_file(*)","mcp(*)","read_url(*)","read_file('"$STATE"'/answers)"]' \
     "$(after --settings | jq -c '.agentMode, .toolPermission, .permissions.allow, .permissions.deny' | paste -sd' ' -)" \
@@ -196,18 +202,25 @@ assert_eq '"" "request-review" ["command(*)","read_file('"$STATE"'/prompt)"] ["w
 refused "isn't under $STATE" antigravity gemini-test high "$PROMPT" "$STATE/answers/answer.md"
 refused "isn't under $STATE" antigravity gemini-test high "$STATE/prompt/prompt.md" "$OUT"
 # Without the hook, a command could bypass the sandbox
-mv "$AGY_HOOKS" "$AGY_HOOKS.off"
-refused "doesn't deny sandbox bypass" antigravity gemini-test high "$STATE/prompt/prompt.md" "$STATE/answers/answer.md"
-mv "$AGY_HOOKS.off" "$AGY_HOOKS"
+cp "$AGY_HOOKS" "$AGY_HOOKS.on"
+jq '.["dotfiles-reviewer"].enabled = false' "$AGY_HOOKS.on" > "$AGY_HOOKS"
+refused "isn't on for every tool" antigravity gemini-test high "$STATE/prompt/prompt.md" "$STATE/answers/answer.md"
+mv "$AGY_HOOKS.on" "$AGY_HOOKS"
+# The repo's own hooks would run outside the sandbox
+mkdir "$REPO/.agents"
+echo '{}' > "$REPO/.agents/hooks.json"
+refused "agy would run outside its sandbox" antigravity gemini-test high "$STATE/prompt/prompt.md" "$STATE/answers/answer.md"
+rm -r "$REPO/.agents"
 # Without the sandbox, every command would run outside it
 rm -f "$ARGS"
 AGY_PROBE_SANDBOX=off assert_exit 2 agy_run high
 assert_contains "$RUN_OUTPUT" "doesn't start here"
 assert_exit 1 test -e "$ARGS"
-AGY_RUN_SANDBOX=off assert_exit 1 agy_run high
+# A run that shows a guard off ends as a refusal, since a retry would end the same way
+AGY_RUN_SANDBOX=off assert_exit 2 agy_run high
 assert_exit 1 test -e "$STATE/answers/answer.md"
 # A hook agy skipped couldn't stop a bypass
-AGY_HOOK=off assert_exit 1 agy_run high
+AGY_HOOK=off assert_exit 2 agy_run high
 assert_contains "$RUN_OUTPUT" "didn't run the reviewer hook"
 assert_exit 1 test -e "$STATE/answers/answer.md"
 

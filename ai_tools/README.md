@@ -117,7 +117,7 @@ Google's [Antigravity](https://antigravity.google/) runs on your Google AI subsc
 - **Settings (script).** In `~/.gemini/antigravity-cli/settings.json`: notifications on, feedback surveys off, context and quota usage around the prompt, and `~/Dev` and its git repos trusted, as for [Claude Code](#settings). Entries you add stay.
 - **Instructions and skills.** `agy` reads [`~/.gemini/AGENTS.md`](#user-level-instructions) and the skills in `~/.agents/skills`.
 - **Sandbox (script).** On Ubuntu, AppArmor stops programs making the user namespaces `agy`'s sandbox needs, so without help auto mode is off and the [code review council's](./skills/engineering/code-review-council/SKILL.md) Gemini member can't run. The script adds the profile `/etc/apparmor.d/antigravity-cli`, which lets `agy`'s binary alone make them.
-- **Reviewer hook (script).** [`antigravity/reviewer-hook.sh`](./antigravity/reviewer-hook.sh), added to `~/.gemini/config/hooks.json`, runs before every tool call and does nothing outside a council review. In the council's Gemini member, it keeps commands in `agy`'s sandbox and allows only reading files, web search, and commands. Your own hooks stay.
+- **Reviewer hook (script).** [`antigravity/reviewer-hook.sh`](./antigravity/reviewer-hook.sh), added to `~/.gemini/config/hooks.json`, runs before every tool call and does nothing outside a council review. In the council's Gemini member, it keeps commands in `agy`'s sandbox and allows only reading files and running commands. Your own hooks stay.
 
 ### Logins
 

@@ -214,8 +214,8 @@ if [[ "$family" == antigravity ]]; then
     # /usage makes no model call, but starts the session that sets up the sandbox
     probe="$out.probe.log"
     rm -f "$probe"
-    (cd "$root" && agy --sandbox --settings "$settings" --log-file "$probe" --print /usage) \
-        </dev/null >/dev/null 2>&1 || true
+    (cd "$root" && agy --sandbox --settings "$settings" --log-file "$probe" --print-timeout 60s \
+        --print /usage) </dev/null >/dev/null 2>&1 || true
     if ! agy_sandboxed "$probe"; then
         grep -h "Terminal sandbox unavailable" "$probe" >&2 2>/dev/null || true
         rm -f "$probe"
@@ -280,8 +280,10 @@ case "$family" in
     antigravity)
         [[ "$effort" != max ]] || effort=xhigh
         # agy takes its prompt only as an argument, so it gets the prompt file's path
+        # macOS's sandbox stops git reading files the user's git config includes, such as the
+        # dotfiles' ~/.config/git/fsmonitor, and a review needs none of that config
         (cd "$dir" && DOTFILES_AGY_REVIEWER=1 DOTFILES_AGY_REVIEWER_AUDIT="$out.hook.log" \
-            exec agy --model "$model" --effort "$effort" --sandbox \
+            GIT_CONFIG_GLOBAL=/dev/null exec agy --model "$model" --effort "$effort" --sandbox \
             --settings "$settings" --log-file "$out.agy.log" ${agy_dirs[@]+"${agy_dirs[@]}"} \
             --disable-slash-commands --output-format text \
             --print "Read the file $prompt and do what it says." \

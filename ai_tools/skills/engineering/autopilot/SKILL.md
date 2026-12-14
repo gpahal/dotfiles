@@ -14,11 +14,11 @@ Work the user's task until its done condition holds. The user isn't watching, so
 1. **State the done condition** as something checkable: a command that passes, a number that reaches a target, a reproduction that stops failing. Take it from the user's message. If it has none, derive one and log it as an assumption. Never relax the condition to declare success.
 2. **Make the branch.** Pick a short task slug, and create branch `autopilot/<task-slug>` from the current branch in its own worktree: `git wt add autopilot/<task-slug> <base>`, which prints the worktree's path. If `git wt` isn't installed, run `git worktree add -b autopilot/<task-slug> <path> <base>`, with the path the build skill (`../build/SKILL.md`) gives. Run every command and make every commit in that worktree.
 3. **Open the run log** that [`references/run-log.md`](references/run-log.md) describes, and log the done condition, the base, and the limits.
-4. **If the condition is a number to improve**, build the measurement as one repeatable command, and show that it tells a good case from a bad one. Then freeze it: no later step changes it. Record the baseline. The run ends only once the number reaches the target and at least 10 attempts are done, or the user's minimum.
+4. **If the condition is a number to improve**, build the measurement as one repeatable command, and show that it tells a good case from a bad one. Make it print a count of the work it did, so a change that skips work can't pass as an improvement. Then freeze it: no later step changes it. Record the baseline as the median of 3 runs, and a green run of the **regression gate**, the tests that must keep passing. The run ends only once the number reaches the target and at least 10 attempts are done, or the user's minimum.
 
 ## Each step
 
-Make the smallest change the evidence supports, and check it against the done condition. If the check moved toward done, commit the change and log it `kept`. If not, revert it in full and log it `reverted`, even when it might help later.
+Make the smallest change the evidence supports, and check it against the done condition. If the check moved toward done, commit the change and log it `kept`. A number moves only when it beats the baseline's run-to-run spread, with the work count unchanged and the regression gate green. If not, revert it in full and log it `reverted`, even when it might help later.
 
 After several steps in a row that don't move the check, change approach instead of stopping: try a different mechanism, read the code again, or combine near misses. Stop only at a real dead end, and log why it is one.
 

@@ -30,6 +30,6 @@ Most skills are modified copies from these repos, used under the MIT License. Li
 - [cursor/plugins/pstack](https://github.com/cursor/plugins/tree/main/pstack) by [poteto](https://x.com/poteto): architect, autopilot (upstream `figure-it-out` and the `autonomous-run` and `hillclimb` playbooks), best-of (upstream `arena`), catch-up (upstream `ketchup`), code-review-council (upstream `interrogate`), decisions (upstream `show-me-your-work`), simpler (upstream `bro`), trim-agent-docs (upstream `no-prose`), unslop, why, and write-docs (upstream `technical-writing`)
 - [t3dotgg/tstack](https://github.com/t3dotgg/tstack) by [Theo Browne](https://github.com/t3dotgg): babysit-pr, code-review-loop and code-review-council-loop (upstream `sol-loop`), land (upstream `full-send`), open-pr (upstream `file-pr`), and ship (upstream `full-stop`)
 
-code-review adapts OpenAI Codex's review prompt, used under the Apache License 2.0 (in `THIRD_PARTY_LICENSES`), and Claude Code's `/simplify`. fix-docs is original to this repo.
+code-review adapts OpenAI Codex's review prompt, used under the Apache License 2.0 (in `THIRD_PARTY_LICENSES`). fix-docs is original to this repo.
 
 Thank you, Matt, poteto, and Theo!

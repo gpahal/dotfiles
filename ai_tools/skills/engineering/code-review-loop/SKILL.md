@@ -13,7 +13,7 @@ Without `--fix`, the agreed findings are the deliverable, so leave the user's ch
 
 ## The reviewer
 
-Take the reviewer's model from the Council table in the code-review-council skill's `SKILL.md` (`../code-review-council/SKILL.md`, installed beside this skill), and run it the way that skill's _Run the members_ section says, with its `scripts/run-reviewer.sh`. The same rules apply: the prompt and diff go in `<tmp>`, the answer goes in a separate directory, the run needs network access, and the change must come from authors you trust. Each run starts with no memory of the last one, so every prompt carries what the reviewer needs.
+Take the reviewer's model from the Council table in the code-review-council skill's `SKILL.md` (`../code-review-council/SKILL.md`, installed beside this skill), and run it the way that skill's _Run the members_ section says, with its `scripts/run-reviewer.sh`. Each run starts with no memory of the last one, so every prompt carries what the reviewer needs.
 
 Edit nothing in scope while a review runs. A run that fails or times out is not an approval: retry it once, then tell the user.
 
@@ -26,7 +26,7 @@ With `--proof`, the reviewer proves each finding as the code-review skill's `ref
 The budget is 3 rounds. Go to 5 only when the user asks, or when the change touches auth, permissions, data loss, or concurrency and a real finding is still open.
 
 1. **Scope.** Work out the scope and the intent with the code-review skill's `references/scope.md` (`../code-review/references/scope.md`). Leave unrelated changes alone. Run the checks that cover the change first. With `--fix`, fix what the change broke before sending it. Without `--fix`, put the failures in the report.
-2. **Round 1.** Ask for a full review. The brief asks the reviewer to find what is wrong with the change given its intent, to hold the change to its smallest form, to put the findings it can reproduce first with the command or test that would show each bug, and to answer in this shape:
+2. **Round 1.** Ask for a full review. The brief asks the reviewer to find what is wrong with the change given its intent, to hold the change to its smallest form, to put the findings it can reproduce first with the command or test that would show each bug, to ask for a test only by naming the realistic regression it would catch and why existing checks miss it, and to answer in this shape:
 
    ```
    VERDICT: APPROVE or CHANGES
@@ -34,7 +34,7 @@ The budget is 3 rounds. Go to 5 only when the user asks, or when the change touc
    ```
 
    A blocker means the intended case is wrong. A should is a real bug callers will hit. Everything else is a nit.
-3. **Answer each finding.** Check it against the code yourself, and regrade it if the reviewer overrated it.
+3. **Answer each finding.** Check it against the code yourself, and regrade it if the reviewer overrated it. A bare request for a test is a nit.
    - If you agree, accept it. With `--fix`, make the smallest fix. Prefer deleting or narrowing code to adding a guard, an option, or a helper.
    - If you disagree, say why with evidence: a `file:line`, a test, or command output.
    - If it is out of scope or a nit, decline it in one line and list it as a follow-up.

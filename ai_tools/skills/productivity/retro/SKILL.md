@@ -51,7 +51,7 @@ A mechanical violation gets a check, never prose.
 
 Rank the classes by severity. Ask which fixes to apply through the question tool (Claude Code's `AskUserQuestion`, Codex's `request_user_input`), as multi-select questions of up to 4 fixes each, most severe first. Each option names the class, the level, and what the fix costs. Without the tool, ask in text.
 
-Apply the chosen fixes. Show each new check failing on the real past mistake, then passing. Leave the changes uncommitted.
+Apply the chosen fixes, loading the write-agent-docs skill before you write a line of docs. Show each new check failing on the real past mistake, then passing. Leave the changes uncommitted.
 
 Edit only this repo. A fix that belongs in the user's global setup, such as a skill or their user instructions, goes under its own heading in the report, with the file and the exact text to add. Don't apply it.
 

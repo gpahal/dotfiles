@@ -17,7 +17,7 @@ Fixes stay inside the PR's stated purpose, its title and the problem its body op
 
 Use one watcher per PR. Never write a polling or `sleep` loop.
 
-- **In T3 Code**, handle the current checks and comments, then call `watch_pull_request` and end your turn. T3 Code wakes you when a check fails, the required checks pass, someone comments or reviews, or the branch conflicts. A wake reports an event, so check the PR yourself before acting on it. Only the thread that owns the PR watches it: a delegated child never does. Call `unwatch_pull_request` before you stop, hand off, or ask the user anything.
+- **In T3 Code**, handle the current checks and comments, then call `watch_pull_request`, with `until: "merged"` when you will merge it, and end your turn. Only the thread that owns the PR watches it: a delegated child never does. Call `unwatch_pull_request` before you stop, hand off, or ask the user anything.
 - **Elsewhere**, run this skill's `scripts/pr-wait.sh`: `${CLAUDE_SKILL_DIR}/scripts/pr-wait.sh` in Claude Code, and in Codex, the path resolved against this skill's `SKILL.md`.
 
   ```sh
@@ -34,8 +34,8 @@ If GitHub's GraphQL rate limit runs out, read the PR over REST: `gh api repos/<o
 
 ## Each round
 
-- **A failed check**: rerun a failure of the CI's own infrastructure once, and say so.
-- **A review finding**: verify it against the code before changing anything. Fix it if it's real and inside the PR's purpose. Otherwise reply with a written reason and resolve the thread. CodeRabbit is advisory: answer its findings, but never wait for it or hold a merge for it.
+- **A failed check**: read its log (`ci_logs` in T3 Code) and fix a failure the PR caused. Rerun a failure of the CI's own infrastructure once (`ci_rerun`), and say so.
+- **A review finding**: verify it against the code before changing anything. Fix it if it's real and inside the PR's purpose. Otherwise reply with a written reason and resolve the thread (`pull_request_respond` with `resolved: true` in T3 Code). CodeRabbit is advisory: answer its findings, but never wait for it or hold a merge for it.
 - **The base branch moved**: rebase when the PR is behind or conflicts, prove again what the rebase touched, and push with `--force-with-lease`. `watch_pull_request` reports conflicts only, so check for a branch behind its base yourself.
 - **Another PR makes this one obsolete**: stop watching, and ask the user before you close it.
 

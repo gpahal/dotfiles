@@ -16,7 +16,7 @@ Keep the run log the autopilot skill's `references/run-log.md` describes (`../au
 1. **Finish the change** with the smallest diff that does what the user asked. If you're on the default branch, create a branch first. Write the PR's purpose in one line. Every later fix stays inside it.
 2. **Prove it**, as _Proof_ says.
 3. **Review it** with the code-review-council-loop skill, read from `../code-review-council-loop/SKILL.md`, with `--fix`. If the user's message says "with proof", add `--proof`. Commit its fixes.
-4. **Open the PR** with the open-pr skill (`../open-pr/SKILL.md`), after rebasing on the latest default branch. Add one line to the body saying how you proved the change.
+4. **Open the PR** with the open-pr skill (`../open-pr/SKILL.md`), after rebasing on the latest default branch.
 5. **Babysit it** with the babysit-pr skill (`../babysit-pr/SKILL.md`), under its limits. Prove each fix before you push it.
 6. **Merge** when the merge gate passes, by squash, through branch protection as configured: `pull_request_merge` in T3 Code, otherwise `gh pr merge --squash`. If the repo merges through a queue or auto-merge, stay until GitHub reports the PR merged.
 7. **Report** the PR link, the merge commit, the proof, the run log's path, and each decision you made for the user.
@@ -43,7 +43,7 @@ Never bypass branch protection: no `--admin`, and no push to the default branch.
 
 ## Asking the user
 
-A question in a plain message goes unseen. Ask through the question tool: the PR link, what blocks you, and 2 to 4 options, your recommendation first, each saying what it does and what it costs. Ask only when:
+A question in a plain message goes unseen. Ask through the question tool: the PR link, what blocks you, and the options. Ask only when:
 
 - You can't prove the change, or proof needs something a project rule forbids.
 - The merge gate can't pass, and you can't fix that.

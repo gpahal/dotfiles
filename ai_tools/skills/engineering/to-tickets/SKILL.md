@@ -8,7 +8,7 @@ disable-model-invocation: true
 
 Break a plan, spec, or conversation into a set of **tickets**: tracer-bullet vertical slices, each declaring the tickets that **block** it.
 
-Save one markdown file per ticket under `.scratch/<feature-slug>/tickets/` in the repo. If the feature already has a spec at `.scratch/<feature-slug>/SPEC.md`, reuse its slug so the tickets sit beside it; otherwise choose a slug that names the feature.
+If the feature already has a spec at `.scratch/<feature-slug>/SPEC.md`, reuse its slug so the tickets sit beside it; otherwise choose a slug that names the feature.
 
 Present the proposed breakdown as a numbered list.
 

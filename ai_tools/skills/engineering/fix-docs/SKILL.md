@@ -13,6 +13,8 @@ Make every doc, agent instruction file, and code comment in scope true to the co
 
 Follow the code-review skill's [`references/scope.md`](../code-review/references/scope.md) (installed beside this skill), with one change: with no scope given, the scope is `all`. A diff scope ("since main", a PR) narrows the work to the docs and comments that the change made stale, wherever they live.
 
+If the scope's code isn't checked out, such as a PR on another branch, audit it from `<tmp>/head` and report the findings without fixing them: say so.
+
 Done when you've printed the scope line.
 
 ## 2. Inventory
@@ -57,7 +59,7 @@ Done when every small fix is applied and every big one is approved, declined, or
 ## 5. Rewrite
 
 - **Docs** follow the write-docs skill, read from `../write-docs/SKILL.md` (installed beside this skill).
-- **Agent files** follow the write-agent-docs skill. Prune no-ops, stale lines, and caches of what the environment already says.
+- **Agent files** follow the write-agent-docs skill.
 - **Comments** explain what the code can't show, such as why it's written this way or a constraint it works around. Delete the rest, and keep each one to a line where you can.
 - **All prose** goes through the unslop skill.
 

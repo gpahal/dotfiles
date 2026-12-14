@@ -12,7 +12,7 @@ If the target is vague ("why do we do it this way?" with no clear referent), mak
 
 ## Step 2. Establish the code anchor
 
-Before investigating, anchor the investigation in concrete code. Using the commands in `references/sources/code-archaeology.md`, collect the seed context:
+Before investigating, anchor the investigation in concrete code. From the target's history (`git log --follow`, `git log -S`, and `git blame` on its lines), collect the seed context:
 
 - PR numbers from merge commits (pattern `(#1234)` in the subject line)
 - Ticket IDs mentioned in commit messages and PR bodies

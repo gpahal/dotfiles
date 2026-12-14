@@ -1,6 +1,6 @@
 # Skill mechanics
 
-The skill-specific branch of [`write-agent-docs`](SKILL.md): what changes when the document is a skill (frontmatter, `agents/openai.yaml`, the invocation choice, names, references to other skills, and router skills). Everything else about writing it is the universal reference in `SKILL.md`.
+The skill-specific branch of [`write-agent-docs`](SKILL.md). Everything else about writing it is the universal reference in `SKILL.md`.
 
 ## Invocation
 

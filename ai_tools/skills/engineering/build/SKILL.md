@@ -59,4 +59,4 @@ Done when every ticket is `done` on the integration branch, or `blocked` with th
    - **The spec-check skill**, with the spec path (plus the ticket files) as its spec source, for conformance.
 
    Done when you hold the code review's findings and the `## Standards` and `## Spec` reports.
-2. Fix the findings you agree with and rerun the tests. Report the integration branch, any ticket left `blocked` with its blocker, and any finding you left, with the reason.
+2. Fix the findings you agree with, rerun the tests, and commit the fixes on the integration branch. Report the integration branch, any ticket left `blocked` with its blocker, and any finding you left, with the reason.

@@ -9,7 +9,7 @@ Write a handoff document summarizing the current conversation so a fresh agent c
 
 Start the document with the date and time you wrote it, and tell the next agent that every claim was true then but may have moved on, so it checks any branch, PR, or file before acting on it.
 
-Include the goal, the current state, approaches tried and their results, open questions, and the next step.
+Include the goal, the current state, approaches tried and their results, open questions, and the next step. If the user passed a focus for the next session, shape the next step around it.
 
 Include a "suggested skills" section in the document, naming the skills the next agent should load.
 

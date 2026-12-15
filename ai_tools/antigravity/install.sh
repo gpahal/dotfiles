@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Install the Antigravity CLI and app, and set the CLI's settings, instructions, and hook.
-# The hook keeps a Gemini reviewer that code-review-council's run-reviewer.sh starts in agy's
+# The hook keeps a Gemini reviewer that code-review's run-reviewer.sh starts in agy's
 # terminal sandbox, and does nothing in other sessions.
 # The app is macOS only. agy finds the skills in ~/.agents/skills itself. T3 Code runs agy in a profile of its
 # own, linking ~/.gemini/AGENTS.md into it, and signs in there apart from the CLI; the t3-code step

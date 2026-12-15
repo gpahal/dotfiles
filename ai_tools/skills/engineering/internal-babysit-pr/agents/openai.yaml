@@ -1,0 +1,3 @@
+interface:
+  display_name: "Internal Babysit PR"
+  short_description: "Monitor PR checks and reviews. Repair on request"

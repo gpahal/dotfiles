@@ -1,24 +1,19 @@
 # Productivity
 
-General workflow tools.
-
 ## User-invoked
 
-Only when you type them.
-
-- **[catch-up](./catch-up/SKILL.md)**: Say what changed since your last message and what is waiting on you.
-- **[handoff](./handoff/SKILL.md)**: Compact the conversation into `.scratch/handoffs/` for another agent.
-- **[decisions](./decisions/SKILL.md)**: List the decisions behind the work so far, with evidence.
-- **[write-docs](./write-docs/SKILL.md)**: Write or review docs, PR descriptions, and commit messages.
-- **[why](./why/SKILL.md)**: Answer "why does X work this way" with cited evidence.
-- **[simpler](./simpler/SKILL.md)**: Restate the last message in plain words, with the missing context.
-- **[retro](./retro/SKILL.md)**: Find mistakes agents keep making in this repo and fix their causes.
-- **[trim-agent-docs](./trim-agent-docs/SKILL.md)**: Cut an agent doc to the lines that change what agents do, by running it.
+- **[manager](./manager/SKILL.md)** Coordinate background work from this conversation until switched off.
 
 ## Model-invoked
 
-When you type them, or when the model reaches for them.
+Ask in plain language or invoke by name. Each command checks its own permissions.
 
-- **[grill](./grill/SKILL.md)**: Interview the user about a plan until it's resolved.
-- **[unslop](./unslop/SKILL.md)**: Cut AI tells from prose.
-- **[write-agent-docs](./write-agent-docs/SKILL.md)**: Write documents agents read.
+- **[catch-up](./catch-up/SKILL.md)** Summarize progress since my last message and pending decisions.
+- **[grill](./grill/SKILL.md)** Interview me about unresolved design choices and tradeoffs.
+- **[handoff](./handoff/SKILL.md)** Save continuation notes for the next session.
+- **[why](./why/SKILL.md)** Trace historical design rationale through Git and cited sources.
+- **[internal-audit-decisions](./internal-audit-decisions/SKILL.md)** Audit decisions, assumptions and evidence for this run.
+- **[internal-simplify-explanation](./internal-simplify-explanation/SKILL.md)** Explain the last answer in simpler terms.
+- **[internal-unslop](./internal-unslop/SKILL.md)** Remove AI filler and polish prose.
+- **[internal-write-agent-docs](./internal-write-agent-docs/SKILL.md)** Explain, write or review SKILL.md, agents/openai.yaml, AGENTS.md and CLAUDE.md for this repo.
+- **[internal-write-docs](./internal-write-docs/SKILL.md)** Draft guides, READMEs, PR descriptions or commit messages.

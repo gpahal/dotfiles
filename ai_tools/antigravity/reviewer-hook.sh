@@ -2,7 +2,7 @@
 set -uo pipefail
 
 # agy's PreToolUse hook on every tool. It does nothing unless DOTFILES_AGY_REVIEWER is 1, which
-# code-review-council's run-reviewer.sh sets for a Gemini reviewer. Then it lets through read_file,
+# code-review's run-reviewer.sh sets for a Gemini reviewer. Then it lets through read_file,
 # update_steps, manage_task, and run_command calls that stay in agy's terminal sandbox, and denies
 # every other call: agy's settings can't stop a run_command that sets BypassSandbox, other tools,
 # such as run_workflow and subagents, may run code outside the sandbox, and search_web could carry

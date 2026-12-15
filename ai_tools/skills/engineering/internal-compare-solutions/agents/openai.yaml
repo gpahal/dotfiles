@@ -1,0 +1,3 @@
+interface:
+  display_name: "Internal Compare Solutions"
+  short_description: "Compare independent attempts and combine the strongest parts"

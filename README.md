@@ -66,7 +66,7 @@ Set up the laptop first: Ubuntu's **SSH key** manual step runs on the laptop.
 | `codex` | Installs the [Codex](./ai_tools/README.md#codex) CLI, and sets its config and instructions |
 | `antigravity` | Installs the [Antigravity](./ai_tools/README.md#antigravity) CLI, and on macOS its app, and sets the CLI's settings and instructions. On Ubuntu, lets its sandbox start |
 | `t3-code` | Installs [T3 Code](./ai_tools/README.md#t3-code) and sets its settings. On Ubuntu, runs its server as a service that keeps its memory |
-| `skills` | Installs the repo's [skills](./ai_tools/README.md#skills) for Codex, Claude Code, and Antigravity |
+| `skills` | Installs the repo's [skills](./ai_tools/README.md#skills) for Codex, Claude Code, and Antigravity. [Try the four workflows](./ai_tools/skills/EXAMPLES.md) |
 | `manual-steps` | Prints this OS's [manual steps](#manual-steps) that aren't done yet, the AI tools' last |
 
 - `bash setup.sh git zsh` runs only those steps; `--help` lists them. A group's name runs its steps: `ai` runs the AI tools' steps and `manual-steps`, and `claude` runs `claude-code` and `claude-desktop`. Re-runs are safe. A failed step skips the steps that need it, and the run ends with the command that re-runs the failures.
@@ -128,7 +128,7 @@ Projects live at `~/Dev/<group>/<project>`, such as `~/Dev/go/envl`. Worktrees g
 
 | Tool | Worktrees |
 | :- | :- |
-| `git wt`, the `build` skill, and Claude Code's `--worktree`, subagents, and background sessions | `~/.worktrees/<group>/<project>/<name>`, or `~/.worktrees/_/<project>-<hash>/<name>` outside `~/Dev/<group>/<project>` |
+| `git wt`, the `feature` skill in branch mode, and Claude Code's `--worktree`, subagents, and background sessions | `~/.worktrees/<group>/<project>/<name>`, or `~/.worktrees/_/<project>-<hash>/<name>` outside `~/Dev/<group>/<project>` |
 | T3 Code | `~/.t3/worktrees/<repo>/<worktree>` |
 | The Codex app | `~/.codex/worktrees` |
 

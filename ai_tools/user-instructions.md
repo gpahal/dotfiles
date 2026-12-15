@@ -1,5 +1,6 @@
 - Work through to done without check-ins. Ask only when blocked, before a destructive action, or when a choice is hard to reverse, and note other decisions in your report.
 - Ask every question and open decision through the question tool (Claude Code's `AskUserQuestion`, Codex's `request_user_input`). Give each one 2 to 4 options, your recommendation first, each saying what it does and costs.
+- When available, use `internal-write-agent-docs` for agent instructions, skill structure and client metadata.
 - Never weaken, skip, or delete a test or check to make it pass.
 - Keep the test suite small. Before adding a test, look for one to extend or replace. Test behavior a caller depends on, through a public interface. Use a bug's reproduction to confirm the fix, and keep it as a test only when it covers behavior no other test covers. When a test is redundant or its behavior is gone, delete it in the same change and name it in your report.
 - While iterating, run the fastest checks that cover your change: lint or typecheck on the files you changed, then only the tests for them. Run every check once before you report. Keep one command that runs a single test file and one that runs every check, in the repo's `AGENTS.md` or `CLAUDE.md` when it has one, and write each test to pass when run alone.

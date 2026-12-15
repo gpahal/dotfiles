@@ -1,8 +1,10 @@
 # Review scope
 
-How the review skills and fix-docs decide what to review. Work the scope out once, before any reviewer starts, and give every reviewer the same facts.
+How the review skills and internal-fix-docs decide what to review. Work the scope out once, before any reviewer starts, and give every reviewer the same facts.
 
 ## What to review
+
+For any frozen snapshot, use only its supplied scope, frozen delta, final files, plan, rules and standards throughout, overriding local discovery below. The lead verifies the snapshot fingerprint immediately before dispatch and again before accepting results. Each reviewer also verifies before review. For guarded read-only seats lacking hash tools, including Claude, the lead computes both checks and the seat confirms every listed input is readable and echoes the supplied fingerprint with its answer. Never relax runner restrictions. Missing or unreadable inputs mean incomplete review. Skip default scope selection.
 
 Review what the user names: a PR, a commit, a range, "since X", `staged`, `uncommitted`, some paths, or `all` for the whole repo. Paths on their own mean those files as they are now. Paths beside one of the others narrow it. Turn anything looser ("the auth refactor", "what I did today") into one of these.
 
@@ -20,7 +22,7 @@ Before reviewing, print one **scope line** that says what you resolved, such as 
 
 Review without changing the user's working tree, index, or branches.
 
-For a PR, read it with `gh pr view <n> --json number,title,body,baseRefName,headRefOid,url`. Fetch from the base repo's URL (`gh repo view --json url -q .url`), since `origin` may be a fork: fetch `<baseRefName>` and `pull/<n>/head`. The diff runs from the merge base of the two to `headRefOid`.
+Use native PR tools where required. Otherwise for a PR, read it with `gh pr view <n> --json number,title,body,baseRefName,headRefOid,url`. Fetch from the base repo's URL (`gh repo view --json url -q .url`), since `origin` may be a fork: fetch `<baseRefName>` and `pull/<n>/head`. The diff runs from the merge base of the two to `headRefOid`.
 
 When the code under review differs from the working tree (a PR, a commit, a range, or `staged`), reviewers need its files as files. Make a temp directory, `<tmp>` (`mktemp -d`), and run `scripts/materialize-head.sh <tmp> <commit>` or `scripts/materialize-head.sh <tmp> --staged` from inside the repo. The script is in the code-review skill, the directory above this file's `references/`. It writes the files to `<tmp>/head` and leaves the repo alone. Remove `<tmp>` when the review is done.
 

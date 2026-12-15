@@ -1,0 +1,3 @@
+interface:
+  display_name: "Internal Unslop"
+  short_description: "Remove AI filler and polish prose"

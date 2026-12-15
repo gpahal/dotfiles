@@ -1,33 +1,19 @@
 # Engineering
 
-Skills for code work. The review skills and fix-docs share one scope syntax: [`code-review/references/scope.md`](./code-review/references/scope.md). The four review skills take `--proof`, which keeps only the findings a run shows: [`code-review/references/proof.md`](./code-review/references/proof.md).
-
-## User-invoked
-
-Only when you type them. The first four are the feature workflow.
-
-- **[to-spec](./to-spec/SKILL.md)**: Turn the conversation, or the review findings you accepted, into `.scratch/<feature-slug>/SPEC.md`, asking you the open decisions.
-- **[architect](./architect/SKILL.md)**: Design types and module boundaries from two candidates into `DESIGN.md`, then implement against it.
-- **[to-tickets](./to-tickets/SKILL.md)**: Break a plan or spec into tracer-bullet tickets with blockers.
-- **[build](./build/SKILL.md)**: Build a spec's tickets in dependency order with sub-agents, then review.
-- **[fix-docs](./fix-docs/SKILL.md)**: Make docs, agent files, and comments true to the code and terse.
-- **[code-review-council](./code-review-council/SKILL.md)**: Independent review by Opus, Astra, and Gemini Neon, or the models you name, judged by the lead.
-- **[code-review-loop](./code-review-loop/SKILL.md)**: Review by the other model family, with each finding argued until both agree. `--fix` also fixes between rounds.
-- **[code-review-council-loop](./code-review-council-loop/SKILL.md)**: The same loop with every council model, or the models you name, as a reviewer.
-- **[best-of](./best-of/SKILL.md)**: Run several attempts at one task and keep the best parts.
-- **[autopilot](./autopilot/SKILL.md)**: Drive a task to a checkable done condition in its own worktree while you're away, one verified step at a time.
-- **[ship](./ship/SKILL.md)**: Prove, review, open, and babysit a PR until it's ready for you to merge.
-- **[land](./land/SKILL.md)**: The same as ship, then squash-merge the PR.
-
 ## Model-invoked
 
-When you type them, or when the model reaches for them.
+Ask in plain language or invoke by name. Each command checks its own permissions.
 
-- **[research](./research/SKILL.md)**: Answer a question from primary sources into `.scratch/research/`.
-- **[tdd](./tdd/SKILL.md)**: Red-green test-driven development, one slice at a time.
-- **[code-review](./code-review/SKILL.md)**: Bug review with checked, ranked findings, and a `deep` mode. Replaces Claude Code's `/code-review`.
-- **[spec-check](./spec-check/SKILL.md)**: Review a change against the repo's standards and the spec.
-- **[diagnose](./diagnose/SKILL.md)**: Diagnosis loop for hard bugs and performance regressions.
-- **[walkthrough](./walkthrough/SKILL.md)**: Generate a bash wizard for steps only a human can do.
-- **[open-pr](./open-pr/SKILL.md)**: Open a PR whose title says why and whose body starts with the problem.
-- **[babysit-pr](./babysit-pr/SKILL.md)**: Watch a PR through checks and review bots, fixing what fails, within set limits.
+- **[code-review](./code-review/SKILL.md)** Find and rank bugs in code, a diff or PR. Review plans on request. Assess merge readiness without publishing.
+- **[deliver](./deliver/SKILL.md)** Take a change through review, PR creation and monitoring until ready. Merge only on explicit request.
+- **[diagnose](./diagnose/SKILL.md)** Find why a bug or slowdown happens now.
+- **[feature](./feature/SKILL.md)** Plans features visually, builds requested changes and fixes bugs. Use for a spec, architecture choices, tickets, implementation or a fix plan from accepted findings.
+- **[improve](./improve/SKILL.md)** Runs a bounded improvement loop for a measurable target, recurring mistakes or shorter agent instructions. Keeps verified gains and reports evidence.
+- **[research](./research/SKILL.md)** Research a question using primary sources and save findings.
+- **[internal-babysit-pr](./internal-babysit-pr/SKILL.md)** Monitor PR checks and reviews. Repair on request.
+- **[internal-compare-solutions](./internal-compare-solutions/SKILL.md)** Compare independent attempts and combine the strongest parts.
+- **[internal-fix-docs](./internal-fix-docs/SKILL.md)** Audit documentation against code and fix drift on request.
+- **[internal-open-pr](./internal-open-pr/SKILL.md)** Open or update a pull request only.
+- **[internal-spec-check](./internal-spec-check/SKILL.md)** Check compliance with a spec and coding standards.
+- **[internal-tdd](./internal-tdd/SKILL.md)** Implement test-first in red-green cycles.
+- **[internal-walkthrough](./internal-walkthrough/SKILL.md)** Generate a shell wizard for manual setup.

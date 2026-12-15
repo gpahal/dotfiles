@@ -1,0 +1,3 @@
+interface:
+  display_name: "Deliver"
+  short_description: "Review and publish a PR, then watch through ready"

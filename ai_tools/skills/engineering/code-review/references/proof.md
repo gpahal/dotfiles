@@ -1,6 +1,6 @@
 # Proof mode
 
-What `--proof` means in the review skills. A finding counts only when a run shows it.
+Apply [trust](trust.md) and [dispatch](council.md) first. Every run including lead verification requires the guarded runner with `--write <runs>/<reviewer>` before the family. Require worktree-only writes, hidden sibling worktrees and answers, and no network for commands. For the default proof council assign only Claude and Codex as blocking. Disclose that Antigravity cannot run proof. If explicitly requested as blocking, ask the user how to proceed and leave consensus incomplete until resolved. Never substitute another reviewer or count an excluded blocking seat as approving. If host rules, sandbox or required guards prevent a run, report proof unavailable. No direct shell fallback.
 
 ## Proof
 
@@ -16,7 +16,7 @@ Runs happen in throwaway detached worktrees of the head, one per reviewer, never
 git worktree add --detach <runs>/<reviewer> <head>
 ```
 
-For a working-tree scope, also apply the uncommitted diff to each worktree and copy in the untracked files in scope. Before a reviewer starts, set its worktree up so the checks that cover the change run there, for example by installing dependencies, since a reviewer's commands may get no network.
+For a working-tree scope, also apply the uncommitted diff to each worktree and copy in the untracked files in scope. Use fresh worktrees each round. Verify against the frozen files. Run setup only within the same guards and permissions. Missing prerequisites can make proof unavailable.
 
 ## The brief
 
@@ -26,7 +26,7 @@ Add this to each reviewer's brief, in place of any instruction to stay read-only
 
 ## Checking the runs
 
-Before you report a finding a reviewer ran, read its repro and rerun its command in that reviewer's worktree. Keep the finding when the output shows the failure. Drop it when the rerun shows nothing wrong, and say why.
+Before you report a finding a reviewer ran, read its repro and have a fresh guarded verifier rerun its command in that reviewer's worktree. Inspect the resulting evidence yourself. Keep the finding when the output shows the failure. Drop it when the rerun shows nothing wrong, and say why.
 
 ## Trust
 

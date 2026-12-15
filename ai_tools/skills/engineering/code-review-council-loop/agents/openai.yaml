@@ -1,5 +1,0 @@
-interface:
-  display_name: "Code Review Council Loop"
-  short_description: "Council reviews and settles findings until all agree"
-policy:
-  allow_implicit_invocation: false

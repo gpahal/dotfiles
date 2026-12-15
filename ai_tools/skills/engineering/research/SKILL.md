@@ -1,13 +1,10 @@
 ---
 name: research
-description: Investigates a question against primary sources and saves the cited findings as a Markdown file in the repo. Use only when the user explicitly asks for research.
+description: Research a question using primary sources and save findings.
 ---
 
-1. Investigate the question against **primary sources** (official docs, source code, specs, first-party APIs), not a secondary write-up of them.
-2. Stop when every part of the question has an answer backed by a primary source, or when the sources that would own an answer are checked and silent. Record that gap as an open question rather than filling it from secondary sources.
-3. Return the findings as Markdown, in this shape:
-   - `# <the question>`
-   - `## Answer`: the short answer, in a few sentences.
-   - `## Findings`: one bullet per claim, each linking the source that backs it.
-   - `## Open questions`: what the sources didn't settle. Omit when empty.
-4. Save the findings at `.scratch/research/<research-slug>.md` in the repo.
+For a quick question answer in chat without broad searches or file writes. Stop unless the user requested research.
+
+For explicit research, check each question against primary sources such as code, official docs, specifications and first-party APIs. Stop when every part is answered or the responsible sources are silent. Cite each finding directly and flag conflicting or missing evidence.
+
+Use the question as title, then Answer, Findings and any Open questions. Save the report under `.scratch/research/<research-slug>.md` unless asked for chat only. Preserve existing work. Return the answer and report path.

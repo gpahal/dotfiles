@@ -1,12 +1,12 @@
 #!/bin/bash
 
-# babysit-pr's pr-wait.sh: the exit code for each way a wait ends. gh is a stub that runs each --jq
+# internal-babysit-pr's pr-wait.sh: the exit code for each way a wait ends. gh is a stub that runs each --jq
 # filter over $SANDBOX/pr.json (or pr-<poll>.json for that poll) and $SANDBOX/checks.json.
 
 # shellcheck source=lib.sh
 source "$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 
-WAIT="$REPO_DIR/ai_tools/skills/engineering/babysit-pr/scripts/pr-wait.sh"
+WAIT="$REPO_DIR/ai_tools/skills/engineering/internal-babysit-pr/scripts/pr-wait.sh"
 
 stub gh '
 filter=""

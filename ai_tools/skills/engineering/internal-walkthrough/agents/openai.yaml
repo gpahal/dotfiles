@@ -1,0 +1,3 @@
+interface:
+  display_name: "Internal Walkthrough"
+  short_description: "Generate a shell wizard for manual setup"

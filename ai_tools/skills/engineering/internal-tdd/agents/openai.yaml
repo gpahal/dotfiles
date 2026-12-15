@@ -1,0 +1,3 @@
+interface:
+  display_name: "Internal TDD"
+  short_description: "Implement test-first in red-green cycles"

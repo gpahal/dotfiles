@@ -116,7 +116,7 @@ Google's [Antigravity](https://antigravity.google/) runs on your Google AI subsc
 - **Model (script).** Gemini 4 Neon at high effort. Your own model is kept.
 - **Settings (script).** In `~/.gemini/antigravity-cli/settings.json`: notifications on, feedback surveys off, context and quota usage around the prompt, and `~/Dev` and its git repos trusted, as for [Claude Code](#settings). Entries you add stay.
 - **Instructions and skills.** `agy` reads [`~/.gemini/AGENTS.md`](#user-level-instructions) and the skills in `~/.agents/skills`.
-- **Sandbox (script).** On Ubuntu, AppArmor stops programs making the user namespaces `agy`'s sandbox needs, so without help auto mode is off and the [code review council's](./skills/engineering/code-review-council/SKILL.md) Gemini member can't run. The script adds the profile `/etc/apparmor.d/antigravity-cli`, which lets `agy`'s binary alone make them.
+- **Sandbox (script).** On Ubuntu, AppArmor stops programs making the user namespaces `agy`'s sandbox needs, so without help auto mode is off and the [code review council's](./skills/engineering/code-review/references/council.md) Gemini member can't run. The script adds the profile `/etc/apparmor.d/antigravity-cli`, which lets `agy`'s binary alone make them.
 - **Reviewer hook (script).** [`antigravity/reviewer-hook.sh`](./antigravity/reviewer-hook.sh), added to `~/.gemini/config/hooks.json`, runs before every tool call and does nothing outside a council review. In the council's Gemini member, it keeps commands in `agy`'s sandbox and allows only reading files and running commands. Your own hooks stay.
 
 ### Logins
@@ -175,9 +175,9 @@ The script turns off Claude Code's error reporting, surveys, and feedback, Codex
 
 ## Skills
 
-[`skills`](./skills/README.md) holds agent skills, with an example of each in [`EXAMPLES.md`](./skills/EXAMPLES.md).
+[`skills`](./skills/README.md) covers four workflows. [Follow the examples](./skills/EXAMPLES.md) to plan and build a feature, improve a metric, review code or deliver a PR. Utilities come last.
 
-The `skills` step copies each into `~/.agents/skills`, where `agy` finds them, and links it from `~/.claude/skills` and `~/.claude-backup/skills` **(script)**, deleting every other entry in them except dot-entries and Claude Code's `synced`. `--status` lists what it would delete. Edit skills in the repo and re-run the step. `code-review` replaces Claude Code's bundled one, and the `code-review-council` and loop skills need `claude` and `codex` signed in, and the council skills also `agy`.
+The `skills` step copies each into `~/.agents/skills`, where `agy` finds them, and links it from `~/.claude/skills` and `~/.claude-backup/skills` **(script)**, deleting every other entry in them except dot-entries and Claude Code's `synced`. `--status` lists what it would delete. Edit skills in the repo and re-run the step. `code-review` replaces Claude Code's bundled one, and supports a council or a review loop on request. Outside T3 sign in to each selected CLI (`claude`, `codex` or `agy`).
 
 ## Ubuntu
 

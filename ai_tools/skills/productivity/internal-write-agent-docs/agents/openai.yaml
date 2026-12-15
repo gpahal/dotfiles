@@ -1,0 +1,3 @@
+interface:
+  display_name: "Internal Write Agent Docs"
+  short_description: "Write or review agent instructions, skills and metadata"

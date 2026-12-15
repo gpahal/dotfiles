@@ -1,0 +1,5 @@
+interface:
+  display_name: "Manager"
+  short_description: "Coordinate background work from this conversation"
+policy:
+  allow_implicit_invocation: false

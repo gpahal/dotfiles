@@ -1,0 +1,3 @@
+interface:
+  display_name: "Internal Simplify Explanation"
+  short_description: "Explain the last answer in simpler terms"

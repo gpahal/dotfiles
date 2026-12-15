@@ -1,6 +1,6 @@
 #!/bin/bash
 
-# code-review-council's run-reviewer.sh: a signal or timeout stops the reviewer's whole process
+# code-review's run-reviewer.sh: a signal or timeout stops the reviewer's whole process
 # tree, a failed run leaves no answer, an out-file the reviewer could read is refused, --write
 # confines each reviewer to its own worktree, and agy runs only with its prompt and answers where
 # its sandbox can't write, the reviewer hook in place, and the sandbox on. code-review's
@@ -10,7 +10,7 @@ REAL_SLEEP="$(command -v sleep)"
 # shellcheck source=lib.sh
 source "$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 
-RUNNER="$REPO_DIR/ai_tools/skills/engineering/code-review-council/scripts/run-reviewer.sh"
+RUNNER="$REPO_DIR/ai_tools/skills/engineering/code-review/scripts/run-reviewer.sh"
 REPO="$SANDBOX/repo"
 mkdir -p "$REPO"
 git -C "$REPO" init -q

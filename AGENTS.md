@@ -28,7 +28,7 @@ A step that breaks a rule says why in its header, as `homebrew/install.sh` does.
 - Run setup against your real `$HOME`, a step whose header says it changes the system regardless of `HOME`, or `just test-ubuntu` only when asked. `--status` only reads.
 - To try a step, run `T="$(mktemp -d)"; env -u <var>... HOME="$T" TMUX_TMPDIR="$T" bash setup.sh <step> </dev/null`, unsetting the variables `setup_sandbox` in `tests/lib.sh` unsets.
 - Try Ubuntu as a non-root user in an `ubuntu:26.04` container after `apt-get install sudo-rs`, or in an OrbStack VM for systemd.
-- Verify with `just check` and `just test [name...]`.
+- Run one file with `just test skills`. Run all checks with `heavy -- just check test`.
 - Test only what could lock the user out (SSH, firewall, sudo), delete or overwrite their data, leak a secret or open a port, or misuse root, and tricky logic whose breakage `setup.sh` and `--status` wouldn't show: parsing, dedupe, ordering, and state kept across runs. Leave wording, happy paths, and idempotence untested. A config-only step joins `tests/test-config-steps.sh`. CI's live checks (`scripts/check-*-settings.sh`, `check-brew-packages.sh`) cover external tools.
 - Before writing a test, read the headers of `tests/lib.sh`, `tests/sentinels.sh`, and `tests/run.sh`.
 - `DOTFILES_ASSUME_YES=1` and `DOTFILES_SSH_KEY_ONLY=1` act only where `systemd-detect-virt -q` succeeds, so a test that sets them stubs it or replaces `on_test_machine`.
@@ -37,13 +37,13 @@ A step that breaks a rule says why in its header, as `homebrew/install.sh` does.
 
 Docs change with the code, in the same commit; `just check` catches most drift. By hand:
 
-- The Claude, Codex, or Gemini models in `claude-code`, `codex`, or `antigravity`: the Council table in `ai_tools/skills/engineering/code-review-council/SKILL.md`.
+- The Claude, Codex, or Gemini models in `claude-code`, `codex`, or `antigravity`: the Council table in `ai_tools/skills/engineering/code-review/references/council.md`.
 - How an app's settings keys are checked: the table in `ai_tools/README.md` "Maintenance". Name no app version: the repo assumes the latest.
 - What an AI tool's step does: the **(script)** marks in `ai_tools/README.md`.
 - `scripts/upgrade.sh`: "Updating" in README for `upgrade`, and in `ai_tools/README.md` for `upgrade-ai-tools`.
 - A key added to `scripts/claude-settings-keys.txt`: check it against Claude Code first.
 
-READMEs say what a user does and sees; how a step handles a case goes in a comment or a test. Run prose through `unslop`.
+READMEs say what a user does and sees; how a step handles a case goes in a comment or a test. Run prose through `internal-unslop`.
 
 ## Manual steps
 
@@ -53,4 +53,4 @@ A manual step is the last resort. Automate in a step what a script can do. If an
 
 ## Skills
 
-Load `write-agent-docs` before editing a skill or this file. Most skills are modified upstream copies (see the skills README's Acknowledgements), so port upstream diffs by hand and keep our changes. The `skills` step deletes every entry in `~/.agents/skills`, `~/.claude/skills`, and `~/.claude-backup/skills` it didn't install, apart from Claude Code's `synced` and dot-entries.
+Load `internal-write-agent-docs` before editing a skill or this file. Most skills are modified upstream copies (see the skills README's Acknowledgements), so port upstream diffs by hand and keep our changes. The `skills` step deletes every entry in `~/.agents/skills`, `~/.claude/skills`, and `~/.claude-backup/skills` it didn't install, apart from Claude Code's `synced` and dot-entries.

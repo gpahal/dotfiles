@@ -183,6 +183,7 @@ stub claude 'case "$*" in
         {\"id\": \"a@m\", \"scope\": \"user\", \"version\": \"$(cat "$SANDBOX/plugin-version")\"},
         {\"id\": \"b@m\", \"scope\": \"user\", \"version\": \"2.0.0\"}, {\"id\": \"c@m\", \"scope\": \"project\", \"version\": \"3.0.0\"},
         {\"id\": \"e@builtin\", \"scope\": \"user\", \"version\": \"unknown\"},
+        {\"id\": \"grill@synced\", \"scope\": \"synced\", \"version\": \"unknown\"},
         {\"id\": \"f@m\", \"scope\": \"user\", \"version\": \"4.0.0\"}, {\"id\": \"g@gcs\", \"scope\": \"user\", \"version\": \"5.0.0\"}]" ;;
     "plugin update f@m "*) exit 1 ;;
     "plugin update a@m "*) echo 1.1.0 > "$SANDBOX/plugin-version" ;;
@@ -193,9 +194,11 @@ assert_contains "$RUN_OUTPUT" "Claude Code plugins:
   b@m: 2.0.0
   g@gcs: 5.0.0"
 assert_file_not_contains "$STUB_LOG" "claude plugin update f@m"
+assert_file_not_contains "$STUB_LOG" "claude plugin update grill@synced"
 assert_file_contains "$STUB_LOG" "claude plugin update g@gcs --scope user"
 assert_not_contains "$RUN_OUTPUT" "c@m"
 assert_not_contains "$RUN_OUTPUT" "e@builtin"
+assert_not_contains "$RUN_OUTPUT" "grill@synced"
 
 # A t3 elsewhere on PATH, such as the macOS app's ~/.t3/bin/t3, updates itself
 stub_uname Darwin

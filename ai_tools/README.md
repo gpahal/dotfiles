@@ -30,7 +30,7 @@ They work like the rest of [`setup.sh`](../README.md#how-setup-works). A model, 
 
 - `claude update`.
 - The Claude, T3 Code, and Antigravity casks unless running, and the Codex and Antigravity CLIs.
-- Claude Code plugins, printing each marketplace commit and plugin version before and after for review, since plugins can add hooks.
+- Claude Code marketplaces and user-installed plugins. It skips synced and built-in plugins. Since plugins can add hooks, it prints marketplace commits and plugin versions before and after the update for review.
 - `t3 update` on Ubuntu, asking before restarting the service.
 - `codex plugin marketplace upgrade`.
 

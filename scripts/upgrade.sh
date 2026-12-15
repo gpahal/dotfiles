@@ -236,10 +236,9 @@ _claude_marketplace_versions() {
         done
 }
 
-# Project and local plugins would update against the cwd; managed ones belong to the org.
-# Builtin ones ship inside Claude Code, which `claude plugin update` can't find, and update with it.
-_CLAUDE_UPDATED_PLUGINS_JQ='def updated: select(.scope != "project" and .scope != "local" and .scope != "managed"
-    and (.id | endswith("@builtin") | not));'
+# Only update user plugins. Claude Code lists synced plugins but rejects --scope synced.
+# Builtins also have user scope, but update with Claude Code itself.
+_CLAUDE_UPDATED_PLUGINS_JQ='def updated: select(.scope == "user" and (.id | endswith("@builtin") | not));'
 
 # _claude_plugin_unlisted <id> <marketplace list JSON>: succeeds when the plugin's marketplace has a
 # manifest that no longer lists it, so `claude plugin update` can't find it. Fails when it can't tell.

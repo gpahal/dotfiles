@@ -105,13 +105,13 @@ Meanwhile, try to get the tests under 30 seconds. Runner only, five attempts.
 Exclude drafts from the filter.
 ```
 
-The manager routes the correction to the inbox worker. It brings decisions back to you as they arise. It starts up to four independent jobs, then adds more up to 8 while memory, disk and usage limits allow. Each worker can run up to two subagents of its own, with at most 20 agents in total. Ask for a lower limit in any message. You can switch clients by releasing the role here, then invoking the skill there. The log follows linked worktrees. Worker sessions and permission prompts stay with their original host.
+The manager routes the correction to the inbox worker. It brings decisions back to you as they arise. It runs up to 8 independent jobs at once while memory and disk allow, queues the rest, and tells you when it hits a usage limit. Each worker can run up to three subagents of its own, with about 20 agents in total. These are guidelines it can exceed for a reason it tells you. Set your own limit in any message. Research runs in your checkout, where it sees uncommitted work, and other jobs get their own worktree. You can switch clients by releasing the role here, then invoking the skill there. The log follows linked worktrees. Worker sessions and permission prompts stay with their original host.
 
 ```text
 /manager off
 ```
 
-Until then the manager keeps its role through long threads, and a hook reminds it after context compaction. If it starts doing the work itself, invoke the skill again. Switching off releases the role and leaves jobs intact. You need a host that supports background workers, worktree isolation and completion alerts. Closed clients may miss alerts.
+Until then the manager keeps its role through long threads, and a hook reminds it after context compaction. If it starts doing the work itself, invoke the skill again. Switching off releases the role and leaves jobs running. The next `/manager` picks up their results. You need a host that supports background workers, worktree isolation and completion alerts. Closed clients may miss alerts.
 
 ### Individual tools
 

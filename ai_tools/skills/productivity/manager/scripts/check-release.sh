@@ -1,5 +1,6 @@
 #!/bin/bash
 # Read-only preflight from the controlling checkout. Only its owner may remove the worktree.
+# Ignored files keep it, apart from the build output, caches and dependencies that git wt rm deletes.
 set -euo pipefail
 
 keep() {
@@ -29,9 +30,15 @@ flags="$(git -C "$path" ls-files -v)"
 if LC_ALL=C grep -q '^[a-zS] ' <<< "$flags"; then
     keep "hidden index flags"
 fi
-changes="$(git -C "$path" status --porcelain --untracked-files=all --ignored --ignore-submodules=none)"
-[ -z "$changes" ] || keep "local files"
+changes="$(git -C "$path" status --porcelain --untracked-files=all --ignore-submodules=none)"
+# Without git wt any ignored file keeps it
+kept="$(git wt kept "$path" 2> /dev/null)" ||
+    kept="$(git -C "$path" status --porcelain --untracked-files=normal --ignored | sed -n 's/^!! //p')"
+changes="$changes${changes:+${kept:+$'\n'}}$kept"
+[ -z "$changes" ] || keep "local files:"$'\n'"$changes"
 actual="$(git -C "$path" branch --show-current)"
 [ "${actual:--}" = "$branch" ] || keep "branch changed"
-[ "$(git -C "$path" rev-parse --verify HEAD)" = "$head" ] || keep "head changed"
+# A short commit ID will do, but not a name such as HEAD, which would match whatever is there
+[[ "$head" =~ ^[0-9a-f]{7,64}$ ]] || keep "expected a commit ID of 7 or more digits"
+[[ "$(git -C "$path" rev-parse --verify HEAD)" = "$head"* ]] || keep "head changed"
 echo "Clean at the expected revision. Verify ownership and integration separately."

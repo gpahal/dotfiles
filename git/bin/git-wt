@@ -14,6 +14,8 @@ set -euo pipefail
 #                              remove the worktree; changes, untracked, or non-build ignored
 #                              files need -f. --delete-merged-branch also deletes the branch
 #                              when another branch has all its commits.
+#   git wt kept <path>         list the ignored files of any worktree, by its path, that aren't
+#                              build output, caches, or dependencies, so rm wouldn't delete them
 #   git wt prune [--session <id>]
 #                              remove clean, merged worktrees and branches that Claude Code's
 #                              worktree hook made, optionally only for one session
@@ -358,6 +360,10 @@ case "$command" in
     add) cmd_add "$@" ;;
     list) cmd_list ;;
     rm | remove) cmd_rm "$@" ;;
+    kept)
+        [ $# -eq 1 ] || usage
+        ignored_files "$1" kept
+        ;;
     prune) cmd_prune "$@" ;;
     *) usage ;;
 esac

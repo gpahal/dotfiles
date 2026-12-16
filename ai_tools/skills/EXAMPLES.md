@@ -111,7 +111,7 @@ The manager routes the correction to the inbox worker. It brings decisions back 
 /manager off
 ```
 
-This releases the role and leaves jobs intact. You need a host that supports background workers, worktree isolation and completion alerts. Closed clients may miss alerts.
+Until then the manager keeps its role through long threads, and a hook reminds it after context compaction. If it starts doing the work itself, invoke the skill again. Switching off releases the role and leaves jobs intact. You need a host that supports background workers, worktree isolation and completion alerts. Closed clients may miss alerts.
 
 ### Individual tools
 

@@ -1,0 +1,8 @@
+# shellcheck shell=bash
+
+# The command Claude Code, Codex, and agy run for the manager skill's role reminder, from the copy
+# the skills step installs. It does nothing until that step has run, and never fails, since it runs in
+# every session. It has no quotes, as each step puts it in a jq string. Codex keys your trust in the
+# hook to this text.
+# shellcheck disable=SC2034,SC2088 # the steps that source this read it; the client's shell expands the ~
+MANAGER_HOOK_COMMAND="[ ! -f ~/.agents/skills/manager/scripts/role-hook.py ] || python3 ~/.agents/skills/manager/scripts/role-hook.py || true"

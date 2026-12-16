@@ -25,6 +25,8 @@ source "$DOTFILES_DIR/monitor-input/lib/paths.sh"
 source "$DOTFILES_DIR/ubuntu/lib/paths.sh"
 # shellcheck source=steps.sh
 source "$DOTFILES_DIR/manual-steps/steps.sh"
+# shellcheck source=../ai_tools/lib/manager-hook.sh
+source "$DOTFILES_DIR/ai_tools/lib/manager-hook.sh"
 # shellcheck source=../ai_tools/manual-steps/checks.sh
 source "$DOTFILES_DIR/ai_tools/manual-steps/checks.sh"
 

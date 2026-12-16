@@ -1,12 +1,13 @@
 #!/bin/bash
 set -euo pipefail
 
-# Install the Antigravity CLI and app, and set the CLI's settings, instructions, and hook.
-# The hook keeps a Gemini reviewer that code-review's run-reviewer.sh starts in agy's
-# terminal sandbox, and does nothing in other sessions.
+# Install the Antigravity CLI and app, and set the CLI's settings, instructions, and hooks.
+# The reviewer hook keeps a Gemini reviewer that code-review's run-reviewer.sh starts in agy's
+# terminal sandbox, and does nothing in other sessions. The manager hook reminds a conversation
+# running the manager skill of its role after compaction.
 # The app is macOS only. agy finds the skills in ~/.agents/skills itself. T3 Code runs agy in a profile of its
-# own, linking ~/.gemini/AGENTS.md into it, and signs in there apart from the CLI; the t3-code step
-# turns its Antigravity provider on.
+# own, linking ~/.gemini's AGENTS.md and GEMINI.md into it, and signs in there apart from the CLI; the
+# t3-code step turns its Antigravity provider on.
 # Installs casks, and on Ubuntu adds an AppArmor profile so agy's terminal sandbox can make user
 # namespaces, whatever HOME is; test in a macOS VM and an Ubuntu VM.
 
@@ -24,6 +25,8 @@ source "$DOTFILES_DIR/ai_tools/lib/tool-home.sh"
 source "$DOTFILES_DIR/ai_tools/lib/dev-trust.sh"
 # shellcheck source=../lib/bwrap.sh
 source "$DOTFILES_DIR/ai_tools/lib/bwrap.sh"
+# shellcheck source=../lib/manager-hook.sh
+source "$DOTFILES_DIR/ai_tools/lib/manager-hook.sh"
 
 # shellcheck disable=SC2034 # run_steps reads it
 STEP_NEEDS="homebrew"
@@ -31,6 +34,10 @@ STEP_NEEDS="homebrew"
 ANTIGRAVITY_DIR="$HOME/.gemini"
 AGY_SETTINGS="$ANTIGRAVITY_DIR/antigravity-cli/settings.json"
 AGY_INSTRUCTIONS="$ANTIGRAVITY_DIR/AGENTS.md"
+# The manager hook's stand-in for T3 Code's agy, which agy sends on every turn. agy reads hooks only
+# from its profile, and a hook in T3 Code's turns off T3 Code's text generation with Antigravity.
+AGY_ONLY_INSTRUCTIONS="$ANTIGRAVITY_DIR/GEMINI.md"
+AGY_ROLE_CHECK="$(cat "$DOTFILES_DIR/ai_tools/antigravity/GEMINI.md")"
 # agy runs user hooks only from config/hooks.json: /hooks lists those in antigravity-cli/hooks.json,
 # but agy never runs them. run-reviewer.sh looks for the hook at these paths.
 AGY_HOOKS="$ANTIGRAVITY_DIR/config/hooks.json"
@@ -116,6 +123,18 @@ user_instructions_files() {
     "$1" "$DOTFILES_DIR/ai_tools/user-instructions.md" "$AGY_INSTRUCTIONS"
 }
 
+# A line of its own, since Antigravity saves your global rules in the same file
+add_role_check() {
+    local shown
+    shown="$(shown_path "$AGY_ONLY_INSTRUCTIONS")"
+    if has_line "$AGY_ROLE_CHECK" "$AGY_ONLY_INSTRUCTIONS"; then
+        echo "  The manager role check is already in $shown"
+        return 0
+    fi
+    append_line "$AGY_ROLE_CHECK" "$AGY_ONLY_INSTRUCTIONS" || return 1
+    echo "  Added the manager role check to $shown"
+}
+
 reviewer_hook_files() {
     "$1" "$DOTFILES_DIR/ai_tools/antigravity/reviewer-hook.sh" "$AGY_REVIEWER_HOOK"
 }
@@ -126,6 +145,23 @@ agy_hooks_filter() {
     # shellcheck disable=SC2016 # a jq variable, not a shell one
     printf '.["dotfiles-reviewer"] = {"enabled": true, "PreToolUse": [{"matcher": ".*", "hooks": [{"type": "command", "command": %s, "timeout": 10}]}]}\n' \
         "$(jq -n --arg hook "$AGY_REVIEWER_HOOK" '$hook')"
+}
+
+# Before each model call, since agy has no event for compaction
+agy_manager_hook_filter() {
+    printf '.["dotfiles-manager"] = {"enabled": true, "PreInvocation": [{"type": "command", "command": "%s", "timeout": 10}]}\n' \
+        "$MANAGER_HOOK_COMMAND"
+}
+
+register_agy_manager_hook() {
+    local shown
+    shown="$(shown_path "$AGY_HOOKS")"
+    if json_applied "$AGY_HOOKS" "$(agy_manager_hook_filter)"; then
+        echo "  The manager hook is already in $shown"
+        return 0
+    fi
+    json_merge "$AGY_HOOKS" "$(agy_manager_hook_filter)" || return 1
+    echo "  Added the manager hook to $shown"
 }
 
 # Registered only once its copy is executable, as agy would otherwise fail every tool call's hook
@@ -227,9 +263,12 @@ status() {
                     "${AGY_SETTINGS_KEYS[@]}"
         fi
         user_instructions_files status_file
+        status_check "Manager role check in $(shown_path "$AGY_ONLY_INSTRUCTIONS")" \
+            has_line "$AGY_ROLE_CHECK" "$AGY_ONLY_INSTRUCTIONS"
         reviewer_hook_files status_file
-        if status_require_cmd jq "Reviewer hook in $(shown_path "$AGY_HOOKS")"; then
+        if status_require_cmd jq "Hooks in $(shown_path "$AGY_HOOKS")"; then
             status_check "Reviewer hook in $(shown_path "$AGY_HOOKS")" json_applied "$AGY_HOOKS" "$(agy_hooks_filter)"
+            status_check "Manager hook in $(shown_path "$AGY_HOOKS")" json_applied "$AGY_HOOKS" "$(agy_manager_hook_filter)"
         fi
     fi
     if is_macos; then
@@ -255,9 +294,11 @@ apply() {
     configure_agy || result=1
     echo "  User-level instructions:"
     user_instructions_files copy_file || result=1
-    echo "  Reviewer hook:"
+    add_role_check || result=1
+    echo "  Hooks:"
     reviewer_hook_files copy_file || result=1
     register_agy_hook || result=1
+    register_agy_manager_hook || result=1
     setup_agy_sandbox || result=1
     return "$result"
 }

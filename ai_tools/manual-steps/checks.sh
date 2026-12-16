@@ -82,7 +82,7 @@ codex_hooks_trusted() {
         [key("PreToolUse"; "pre_tool_use"; "~/.codex/hooks/subagent-hook.sh"),
             key("SessionStart"; "session_start"; $manager)]' \
         "$hooks" 2>/dev/null)" || manual_unknown "couldn't read ~/.codex/hooks.json" || return
-    [[ "$keys" != *null* ]] || manual_unknown "a hook isn't in ~/.codex/hooks.json; run bash setup.sh codex" || return
+    [[ "$keys" == '["'*'"]' ]] || manual_unknown "a hook isn't in ~/.codex/hooks.json; run bash setup.sh codex" || return
     [ -f "$config" ] || return 1
     state="$(yq -p toml -o json -I=0 '.hooks.state // {}' "$config" 2>/dev/null)" ||
         manual_unknown "couldn't read ~/.codex/config.toml" || return

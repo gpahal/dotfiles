@@ -18,7 +18,7 @@ The helper records this conversation's ID with every event. To recover, read the
 - **`true`.** You are still the manager. Keep using that owner ID. Do not start or take over. Reconcile unfinished jobs, then continue.
 - **No active owner.** The role was released. Work as a normal agent until the user invokes the skill again.
 - **`false`.** Another conversation manages the project. Remain read-only and tell the user.
-- **`null`.** The client gives no ID. Continue only if this conversation's own history shows that owner ID as yours. Otherwise remain read-only and ask the user.
+- **`null`.** The journal can't tell, such as after the thread moved to another client. Continue only if this conversation's own history shows that owner ID as yours. Otherwise remain read-only and ask the user.
 
 ## Actions
 

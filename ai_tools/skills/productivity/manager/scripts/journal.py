@@ -12,11 +12,30 @@ import time
 
 
 # Each client's ID for the conversation, in the environment of the commands it runs
-CONVERSATION_IDS = ("T3CODE_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID")
+CLIENT_IDS = ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID")
 
 
-def conversation():
-    return [os.environ[name] for name in CONVERSATION_IDS if os.environ.get(name)]
+def client_id():
+    """This conversation's ID, or None when several clients' are set: one client started the other
+    from its shell, and nothing says which ID is this conversation's."""
+    ids = [os.environ[name] for name in CLIENT_IDS if os.environ.get(name)]
+    return ids[0] if len(ids) == 1 else None
+
+
+def thread_id():
+    """The T3 Code thread's ID. It stays the same when the thread moves to another client, but agents
+    started from the thread's shell inherit it, so it only hints at whose conversation this is."""
+    return os.environ.get("T3CODE_THREAD_ID")
+
+
+def yours(state, conversation):
+    """Whether the conversation is the active manager, or None when the journal can't tell"""
+    recorded = state["conversations"]
+    if conversation and conversation in recorded:
+        return True
+    if not conversation or not recorded or thread_id() in recorded:
+        return None
+    return False
 
 
 def require(ok, reason):
@@ -25,7 +44,7 @@ def require(ok, reason):
 
 
 def git(*args, cwd=None):
-    return subprocess.check_output(["git", *args], cwd=cwd, timeout=3)
+    return subprocess.check_output(["git", *args], cwd=cwd, timeout=3, stderr=subprocess.DEVNULL)
 
 
 def journal(write):
@@ -138,12 +157,12 @@ def replay(stream):
 
 # Every result repeats the role, since a long or compacted conversation can lose the skill's text.
 def show(state):
-    recorded, current = state.pop("conversations"), conversation()
     if state["owner"]:
-        state["yours"] = any(i in recorded for i in current) if recorded and current else None
+        state["yours"] = yours(state, client_id())
         skill = Path(__file__).resolve().parent.parent / "SKILL.md"
         state["role"] = (f"If you are owner {state['owner']}, you only manage: delegate the work, run one-off "
                          f"commands only in the background, and never block, wait or poll. If unsure, reread {skill}.")
+    del state["conversations"]
     print(json.dumps(state))
 
 
@@ -165,7 +184,7 @@ def main(args):
                 require(all(seen[key][k] == v for k, v in event.items()), "Event ID collision")
                 state["result"] = "duplicate"
             else:
-                event["conversation"] = conversation()
+                event["conversation"] = [i for i in (client_id(), thread_id()) if i]
                 apply(state, event, owners)
                 event["time"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
                 stream.write((json.dumps(event) + "\n").encode())

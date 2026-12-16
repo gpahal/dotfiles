@@ -37,6 +37,7 @@ AGY_INSTRUCTIONS="$ANTIGRAVITY_DIR/AGENTS.md"
 # The manager hook's stand-in for T3 Code's agy, which agy sends on every turn. agy reads hooks only
 # from its profile, and a hook in T3 Code's turns off T3 Code's text generation with Antigravity.
 AGY_ONLY_INSTRUCTIONS="$ANTIGRAVITY_DIR/GEMINI.md"
+AGY_ROLE_CHECK="$(cat "$DOTFILES_DIR/ai_tools/antigravity/GEMINI.md")"
 # agy runs user hooks only from config/hooks.json: /hooks lists those in antigravity-cli/hooks.json,
 # but agy never runs them. run-reviewer.sh looks for the hook at these paths.
 AGY_HOOKS="$ANTIGRAVITY_DIR/config/hooks.json"
@@ -119,10 +120,19 @@ configure_agy() {
 }
 
 user_instructions_files() {
-    local status=0
-    "$1" "$DOTFILES_DIR/ai_tools/user-instructions.md" "$AGY_INSTRUCTIONS" || status=1
-    "$1" "$DOTFILES_DIR/ai_tools/antigravity/GEMINI.md" "$AGY_ONLY_INSTRUCTIONS" || status=1
-    return "$status"
+    "$1" "$DOTFILES_DIR/ai_tools/user-instructions.md" "$AGY_INSTRUCTIONS"
+}
+
+# A line of its own, since Antigravity saves your global rules in the same file
+add_role_check() {
+    local shown
+    shown="$(shown_path "$AGY_ONLY_INSTRUCTIONS")"
+    if has_line "$AGY_ROLE_CHECK" "$AGY_ONLY_INSTRUCTIONS"; then
+        echo "  The manager role check is already in $shown"
+        return 0
+    fi
+    append_line "$AGY_ROLE_CHECK" "$AGY_ONLY_INSTRUCTIONS" || return 1
+    echo "  Added the manager role check to $shown"
 }
 
 reviewer_hook_files() {
@@ -253,8 +263,10 @@ status() {
                     "${AGY_SETTINGS_KEYS[@]}"
         fi
         user_instructions_files status_file
+        status_check "Manager role check in $(shown_path "$AGY_ONLY_INSTRUCTIONS")" \
+            has_line "$AGY_ROLE_CHECK" "$AGY_ONLY_INSTRUCTIONS"
         reviewer_hook_files status_file
-        if status_require_cmd jq "Reviewer hook in $(shown_path "$AGY_HOOKS")"; then
+        if status_require_cmd jq "Hooks in $(shown_path "$AGY_HOOKS")"; then
             status_check "Reviewer hook in $(shown_path "$AGY_HOOKS")" json_applied "$AGY_HOOKS" "$(agy_hooks_filter)"
             status_check "Manager hook in $(shown_path "$AGY_HOOKS")" json_applied "$AGY_HOOKS" "$(agy_manager_hook_filter)"
         fi
@@ -282,6 +294,7 @@ apply() {
     configure_agy || result=1
     echo "  User-level instructions:"
     user_instructions_files copy_file || result=1
+    add_role_check || result=1
     echo "  Hooks:"
     reviewer_hook_files copy_file || result=1
     register_agy_hook || result=1

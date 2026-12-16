@@ -81,25 +81,35 @@ assert_eq yes "$(reminded "$(agy_call mine)" C)" "agy after a compaction"
 assert_eq no "$(reminded "$(agy_call other)" C)" "another agy conversation"
 echo '{"type":"SYSTEM_MESSAGE","content":"[manager role reminder]"}' >> "$transcript"
 assert_eq no "$(reminded "$(agy_call mine)" C)" "agy once reminded"
-echo '{"type":"CHECKPOINT","content":"summary"}' >> "$transcript"
+echo '{"type":"CHECKPOINT","content":"summary quoting [manager role reminder]"}' >> "$transcript"
 assert_eq yes "$(reminded "$(agy_call mine)" C)" "agy after the next compaction"
 # An agy agent's own check, where the manager's shell leaves the manager's other IDs set
 checked() {
     if [[ "$(cd "$tree" && ANTIGRAVITY_CONVERSATION_ID="$1" python3 "$scripts/role-hook.py" --check)" == *"owner C,"* ]]; then echo yes; else echo no; fi
 }
 assert_eq "yes no" "$(checked mine) $(checked other)" "agy agents that check"
+# Whether the active owner is this conversation, where an ID alone doesn't settle it
+yours() {
+    env "$@" python3 "$scripts/journal.py" | jq -c .yours
+}
+assert_eq "true false null" "$(yours A=) $(yours CODEX_THREAD_ID=other) $(yours ANTIGRAVITY_CONVERSATION_ID=other)" \
+    "the manager, another conversation, and an agent started from the manager's shell"
+assert_exit 0 env T3CODE_THREAD_ID=thread python3 "$scripts/journal.py" C 10 moved - note thread
+moved=(CODEX_THREAD_ID= T3CODE_THREAD_ID=thread ANTIGRAVITY_CONVERSATION_ID=new)
+assert_eq null "$(yours "${moved[@]}")" "a T3 Code thread moved to another client"
+assert_contains "$(env "${moved[@]}" python3 "$scripts/role-hook.py" --check)" "can't tell"
 # A journal it can't read never counts as a role that's gone
 chmod 770 "$repo/.scratch"
 assert_contains "$(ANTIGRAVITY_CONVERSATION_ID=mine python3 "$scripts/role-hook.py" --check)" "Couldn't read"
 chmod 700 "$repo/.scratch"
-assert_exit 0 journal C 10 released - off switch
+assert_exit 0 journal C 11 released - off switch
 assert_eq no "$(reminded "$(session mine)" C)" "a released role"
 
 cd "$repo"
 log="$repo/.scratch/manager.jsonl"
-assert_eq 11 "$(jq -s length "$log")" "one record per accepted event across worktrees"
+assert_eq 12 "$(jq -s length "$log")" "one record per accepted event across worktrees"
 printf '{' >> "$log"
-assert_exit 1 journal C 11 rewrite test note repair
+assert_exit 1 journal C 12 rewrite test note repair
 mv "$log" "$log.broken"
 ln -s "$log.broken" "$log"
 assert_exit 1 journal

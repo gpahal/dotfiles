@@ -121,7 +121,7 @@ Google's [Antigravity](https://antigravity.google/) runs on your Google AI subsc
 - **Instructions and skills.** `agy` reads [`~/.gemini/AGENTS.md`](#user-level-instructions) and the skills in `~/.agents/skills`.
 - **Sandbox (script).** On Ubuntu, AppArmor stops programs making the user namespaces `agy`'s sandbox needs, so without help auto mode is off and the [code review council's](./skills/engineering/code-review/references/council.md) Gemini member can't run. The script adds the profile `/etc/apparmor.d/antigravity-cli`, which lets `agy`'s binary alone make them.
 - **Reviewer hook (script).** [`antigravity/reviewer-hook.sh`](./antigravity/reviewer-hook.sh), added to `~/.gemini/config/hooks.json`, runs before every tool call and does nothing outside a council review. In the council's Gemini member, it keeps commands in `agy`'s sandbox and allows only reading files and running commands. Your own hooks stay.
-- **Manager hook (script).** The same reminder as in [Claude Code](#settings), given at the first chance after `agy` compacts. T3 Code's `agy` doesn't run your hooks, so [`antigravity/GEMINI.md`](./antigravity/GEMINI.md), copied to `~/.gemini/GEMINI.md`, tells every `agy` agent to check its role after compaction.
+- **Manager hook (script).** The same reminder as in [Claude Code](#settings), given at the first chance after `agy` compacts. T3 Code's `agy` doesn't run your hooks, so the line in [`antigravity/GEMINI.md`](./antigravity/GEMINI.md), added to `~/.gemini/GEMINI.md`, tells every `agy` agent to check its role after compaction. Your own rules there stay.
 
 ### Logins
 

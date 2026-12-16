@@ -418,7 +418,9 @@ beat() {
         now > "$DIR/beat/$name.tmp" && mv "$DIR/beat/$name.tmp" "$DIR/beat/$name"
         sleep "$BEAT"
     done
-    rm -f "$DIR/beat/$name" "$DIR/beat/$name.tmp"
+    # With a directory there, the beat is a newer job's of the same number, or shows that this one is
+    # dead once it's stale
+    [ -d "$DIR/queue/$name" ] || [ -d "$DIR/run/$name" ] || rm -f "$DIR/beat/$name" "$DIR/beat/$name.tmp"
 }
 beat "$NAME" < /dev/null > /dev/null 2>&1 &
 

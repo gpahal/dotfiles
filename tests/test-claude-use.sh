@@ -73,11 +73,11 @@ assert_eq "CLAUDE_CONFIG_DIR=$SANDBOX/mine x" "$(CLAUDE_CONFIG_DIR="$SANDBOX/min
     "claude with a CLAUDE_CONFIG_DIR of your own"
 
 # With a systemd user manager, claude and codex start in a scope under T3 Code's slice, where the
-# heavy step caps every agent session together
+# heavy step caps every agent session together, and with a cap of its own
 # shellcheck disable=SC2016 # expanded when the stub runs
 stub systemd-run 'while [ "$1" != -- ]; do printf "%s " "$1"; shift; done; shift; exec "$@"'
 stub codex 'echo "codex $*"'
-scope="--user --scope --quiet --collect --slice=app-t3code-terminal.slice"
+scope="--user --scope --quiet --collect --slice=app-t3code-terminal.slice -p OOMPolicy=continue -p MemoryMax=15% -p MemorySwapMax=0"
 assert_eq "$scope CLAUDE_CONFIG_DIR=$HOME/.claude-backup x" "$(in_zsh 'claude-backup x')" "claude with a user manager"
 assert_eq "$scope codex y" "$(in_zsh 'codex y')" "codex with a user manager"
 # Where the manager can't be reached, the CLI still starts

@@ -111,10 +111,12 @@ scratch() {
 
 # _agent_session <command> [arg...]: runs an agent's CLI. Where a systemd user manager runs, as on
 # Ubuntu, it starts in a scope under app-t3code.slice, the slice T3 Code runs its agents in, so the
-# memory cap the heavy step sets there covers agent sessions wherever they start. An empty scope
+# memory cap the heavy step sets there covers agent sessions wherever they start. The session's own
+# cap, and outliving a command the kernel kills, match heavy/systemd/session.conf. An empty scope
 # goes first, so the CLI still starts where the manager can't be reached.
 _agent_session() {
-    local scope=(systemd-run --user --scope --quiet --collect --slice=app-t3code-terminal.slice --)
+    local scope=(systemd-run --user --scope --quiet --collect --slice=app-t3code-terminal.slice
+        -p OOMPolicy=continue -p MemoryMax=15% -p MemorySwapMax=0 --)
     if (( $+commands[systemd-run] )) && $scope true &>/dev/null; then
         $scope "$@"
     else

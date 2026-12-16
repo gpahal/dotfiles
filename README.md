@@ -323,13 +323,13 @@ Ubuntu runs a private [ntfy](https://ntfy.sh) server. Tailscale Funnel publishes
 
 `heavy -- <cmd>` runs a command that needs a lot of memory or CPUs, such as a full test suite, a build, or a simulation, so that many at once don't run the machine out of memory. The [user-level instructions](./ai_tools/README.md#user-level-instructions) tell agents to use it.
 
-- **Queue.** Jobs start in the order they came. A job waits while the running ones leave too little of the budget, which is 60% of the memory and every CPU, and says what it's waiting for. `heavy status` lists the jobs running and waiting.
+- **Queue.** Jobs start in the order they came. A job waits while the running ones leave too little of the budget, which is 60% of the memory and every CPU, and says what it's waiting for. `heavy status` lists the jobs running and waiting, what agent sessions use of their cap, and the memory and disk left.
 - **Size.** A job gets a quarter of the budget and a quarter of the CPUs. Ask for more with `--mem 24G` or `--cpus 16`. On Ubuntu `heavy` pins the job to its CPUs, so `nproc` counts only those. On both OSes, tools that read `CARGO_BUILD_JOBS`, `GOMAXPROCS`, and similar variables get the same count.
 - **Memory.** On Ubuntu the kernel kills a job that uses more memory than it reserved. The job exits with code 137, and `heavy` says to rerun it with a larger `--mem`. Jobs get no swap.
 - **Docker.** Containers share the budget. The `docker` step caps them together at 60% of the memory with no swap, and `heavy` counts what they use before it starts a job.
-- **Agent sessions.** On Ubuntu every session, from T3 Code or from `claude` and `codex` in a terminal, shares 25% of the memory with no swap. When the sessions grow past that, the kernel kills a process in one of them.
-- **Sandboxes.** Inside Codex's sandbox `heavy` queues a job but can't cap it, so the job counts against the sessions' 25%, and `heavy` says so.
-- **macOS.** `heavy` only queues there and sets the worker counts, since macOS can't cap a process's memory.
+- **Agent sessions.** On Ubuntu every session, from T3 Code or from `claude` and `codex` in a terminal, shares 25% of the memory with no swap, and each gets at most 15%. When a command takes a session past that, the kernel kills the command and the session goes on.
+- **Sandboxes.** Inside Codex's sandbox `heavy` queues a job but can't cap it, so it checks the job's memory as on macOS. The job also counts against its session's 15%, and `heavy` says so.
+- **macOS.** macOS can't cap a process's memory, so `heavy` checks its job every 2 seconds and kills it when it uses more than it reserved. A job that grows faster than that can pass its reservation first. Agent sessions have no cap.
 
 ### tmux
 

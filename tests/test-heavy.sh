@@ -1,8 +1,9 @@
 #!/bin/bash
 
 # heavy: who starts and who waits, what a job gets, a nested heavy that doesn't wait on itself, the
-# scope that caps a job, and the kill for memory it reports. Then the heavy step, which loads the
-# caps only when the running sessions fit under theirs, and whose shares match docker.slice's.
+# scope that caps a job or the watch that kills one over its memory where there's none, and the kill
+# it reports. Then the heavy step, which loads the caps only when the running sessions fit under
+# theirs, and whose shares match docker.slice's and zsh's.
 
 # shellcheck source=lib.sh
 source "$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
@@ -30,6 +31,14 @@ assert_exit 2 "$HEAVY" --cpus 9 -- touch "$marks/too-big"
 # heavy inside a job runs its command at once, though the outer job holds the whole budget
 assert_exit 0 "$HEAVY" --mem 60G -- "$HEAVY" --mem 60G -- echo nested
 assert_eq "nested" "$RUN_OUTPUT" "heavy inside a heavy job"
+
+# With no scope, a job over its memory is killed with what it started, and one under it isn't.
+# The memory is in a child, which the job outlives unless heavy kills both.
+use_memory="perl -e '\$x = \"a\" x (100 << 20); sleep 2'; touch '$marks/went-on'"
+assert_exit 137 env HEAVY_WATCH=0.2 "$HEAVY" --mem 50M -- sh -c "$use_memory"
+assert_contains "$RUN_OUTPUT" "killed this job for memory"
+[ ! -e "$marks/went-on" ] || fail "a job over its memory went on"
+assert_exit 0 env HEAVY_WATCH=0.2 "$HEAVY" --mem 1G -- sh -c "$use_memory"
 
 # Jobs start in the order they asked: the third fits beside the first, but waits behind the second
 waiting() {
@@ -126,8 +135,11 @@ case "$*" in
         [ ! -e "$dir/reload-fails" ] || exit 1
         cap heavy.slice "$HOME/.config/systemd/user/heavy.slice"
         cap app-t3code.slice "$HOME/.config/systemd/user/app-t3code.slice.d/dotfiles.conf"
+        cap t3code-claude-1.scope "$HOME/.config/systemd/user/t3code-.scope.d/dotfiles.conf"
         exit 0 ;;
     "--user show -p ControlGroup --value app-t3code.slice") echo /sessions; exit 0 ;;
+    "--user list-units --type=scope "*) echo "t3code-claude-1.scope loaded active running claude"; exit 0 ;;
+    "--user is-active --quiet t3code-claude-1.scope") exit 0 ;;
     "--user show -p MemoryMax -p NeedDaemonReload "*)
         echo "MemoryMax=$(cat "$dir/$7.max" 2> /dev/null || echo infinity)"
         echo "NeedDaemonReload=no"
@@ -148,10 +160,22 @@ assert_exit 1 main
 assert_contains "$RUN_OUTPUT" "Agent sessions hold 15.0 GiB of memory now, and this step caps them at 16.0 GiB"
 [ ! -e "$HOME/.local/bin/heavy" ] || fail "the step copied heavy before stopping"
 assert_file_not_contains "$STUB_LOG" "daemon-reload"
+# So does one session over its own cap, though all of them fit
+session="$CGROUP_ROOT/sessions/agents/t3code-claude-1.scope"
+mkdir -p "$session"
+printf '%s\n' "anon $((10 * 1024 * 1024 * 1024))" "shmem 0" | tee "$session/memory.stat" > "$CGROUP_ROOT/sessions/memory.stat"
+assert_exit 1 main
+assert_contains "$RUN_OUTPUT" "t3code-claude-1.scope holds 10.0 GiB of memory now"
+assert_file_not_contains "$STUB_LOG" "daemon-reload"
+printf '%s\n' "anon $((1024 * 1024 * 1024))" "file $((40 * 1024 * 1024 * 1024))" "shmem 0" > "$session/memory.stat"
 printf '%s\n' "anon $((2 * 1024 * 1024 * 1024))" "file $((40 * 1024 * 1024 * 1024))" "shmem 0" > "$CGROUP_ROOT/sessions/memory.stat"
 assert_exit 0 main
 caps_loaded || fail "the caps didn't load once the sessions fit"
+echo infinity > "$units/t3code-claude-1.scope.max"
+! caps_loaded || fail "a session without its cap passed as capped"
 # heavy and the docker step count the same share as heavy.slice gives
 assert_eq "$HEAVY_PERCENT" "$(sed -n 's/^HEAVY_BUDGET_PERCENT=//p' "$HEAVY")" "heavy's budget, against the step's"
 assert_eq "$HEAVY_PERCENT%" "$(sed -n 's/^MemoryMax=//p' "$REPO_DIR/docker/docker.slice")" "docker.slice's share"
+assert_eq "$SESSION_PERCENT%" "$(sed -n 's/^MemoryMax=//p' "$REPO_DIR/heavy/systemd/session.conf")" "a session's share"
+assert_file_contains "$REPO_DIR/zsh/functions.zsh" "-p MemoryMax=$SESSION_PERCENT% "
 test_done

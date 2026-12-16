@@ -11,6 +11,14 @@ import sys
 import time
 
 
+# Each client's ID for the conversation, in the environment of the commands it runs
+CONVERSATION_IDS = ("T3CODE_THREAD_ID", "CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID")
+
+
+def conversation():
+    return [os.environ[name] for name in CONVERSATION_IDS if os.environ.get(name)]
+
+
 def require(ok, reason):
     if not ok:
         raise SystemExit(reason)
@@ -86,6 +94,7 @@ def apply(state, event, owners):
     if action in ("start", "takeover"):
         require(owner not in owners, "Owner ID already used. Choose a fresh ID.")
         owners.add(owner)
+        state["conversations"] = []
     if action == "takeover":
         require(job == "-" and state["owner"] and owner != state["owner"]
                 and event["detail"] == "confirmed-inactive:" + state["owner"],
@@ -99,6 +108,7 @@ def apply(state, event, owners):
         if action == "off":
             require(job == "-", "Release the manager with job -")
             state["owner"] = None
+            state["conversations"] = []
         elif action in transitions:
             allowed, target = transitions[action]
             require(job != "-" and state["jobs"].get(job) in allowed, "Invalid job transition")
@@ -107,26 +117,46 @@ def apply(state, event, owners):
             require(action in ("decision", "lesson", "note"), "Unknown action")
             require(job == "-" or job in state["jobs"], "Unknown job")
     state["seq"] = event["seq"]
+    # From every event, since a T3 Code thread can move to another client's session
+    if state["owner"]:
+        state["conversations"] += [i for i in event.get("conversation", []) if i not in state["conversations"]]
+
+
+def replay(stream):
+    """The state after every event in the journal, the events by ID, and every owner ID used."""
+    state = {"owner": None, "seq": 0, "jobs": {}, "conversations": []}
+    seen = {}
+    owners = set()
+    for line in stream:
+        require(line.endswith(b"\n"), "Incomplete last entry. Preserve the log for recovery.")
+        event = json.loads(line)
+        require(event["id"] not in seen, "Duplicate event in journal")
+        apply(state, event, owners)
+        seen[event["id"]] = event
+    return state, seen, owners
+
+
+# Every result repeats the role, since a long or compacted conversation can lose the skill's text.
+def show(state):
+    recorded, current = state.pop("conversations"), conversation()
+    if state["owner"]:
+        state["yours"] = any(i in recorded for i in current) if recorded and current else None
+        skill = Path(__file__).resolve().parent.parent / "SKILL.md"
+        state["role"] = (f"If you are owner {state['owner']}, you only manage: delegate the work, run one-off "
+                         f"commands only in the background, and never block, wait or poll. If unsure, reread {skill}.")
+    print(json.dumps(state))
 
 
 def main(args):
     require(not args or len(args) == 6, "Usage: journal.py [OWNER SEQ EVENT JOB ACTION DETAIL]")
-    state = {"owner": None, "seq": 0, "jobs": {}}
-    seen = {}
-    owners = set()
     stream = journal(bool(args))
     if stream is None:
-        print(json.dumps(dict(state, events=[])))
+        show(dict(replay([])[0], events=[]))
         return
     with stream:
         lock(stream, bool(args))
         stream.seek(0)
-        for line in stream:
-            require(line.endswith(b"\n"), "Incomplete last entry. Preserve the log for recovery.")
-            event = json.loads(line)
-            require(event["id"] not in seen, "Duplicate event in journal")
-            apply(state, event, owners)
-            seen[event["id"]] = event
+        state, seen, owners = replay(stream)
         if args:
             owner, seq, key, job, action, detail = args
             require(all(a.strip() for a in args), "Empty field")
@@ -135,6 +165,7 @@ def main(args):
                 require(all(seen[key][k] == v for k, v in event.items()), "Event ID collision")
                 state["result"] = "duplicate"
             else:
+                event["conversation"] = conversation()
                 apply(state, event, owners)
                 event["time"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
                 stream.write((json.dumps(event) + "\n").encode())
@@ -143,7 +174,7 @@ def main(args):
                 state["result"] = "recorded"
         else:
             state["events"] = list(seen.values())
-    print(json.dumps(state))
+    show(state)
 
 
 if __name__ == "__main__":

@@ -79,7 +79,7 @@ jq -n '{hooks: {
     Stop: [{hooks: [{type: "command", command: "~/.claude/hooks/worktree-hook.sh"}]}]}}' > "$settings"
 assert_exit 1 main
 assert_eq '{"WorktreeCreate":[{"hooks":[{"type":"command","command":"my-hook.sh"}]}],"Stop":[{"hooks":[{"type":"command","command":"~/.claude/hooks/worktree-hook.sh"}]}]}' \
-    "$(jq -c '.hooks | del(.PreToolUse, .PostModelSwitch)' "$settings")" "hooks after removing ours beside another WorktreeCreate hook"
+    "$(jq -c '.hooks | del(.PreToolUse, .PostModelSwitch, .SessionStart)' "$settings")" "hooks after removing ours beside another WorktreeCreate hook"
 json_applied "$settings" "$(claude_code_settings)" || fail "settings not applied after removing our worktree hook"
 
 # A drifted hook of ours is fixed, keeping keys and hooks of your own
@@ -113,7 +113,7 @@ ln -sf "$REPO_DIR/git/bin/git-wt" "$HOME/.local/bin/git-wt"
 echo '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "other"}]}]}}' > "$settings"
 json_merge "$settings" "$(claude_code_settings)" > /dev/null
 json_merge "$settings" "$(claude_code_settings)" > /dev/null
-assert_eq '{"PostModelSwitch":1,"PreToolUse":1,"SessionEnd":1,"Stop":1,"WorktreeCreate":1,"WorktreeRemove":1}' \
+assert_eq '{"PostModelSwitch":1,"PreToolUse":1,"SessionEnd":1,"SessionStart":1,"Stop":1,"WorktreeCreate":1,"WorktreeRemove":1}' \
     "$(jq -cS '.hooks | map_values([.[].hooks[]] | length)' "$settings")" "hooks per event"
 assert_eq '["other"]' "$(jq -c '[.hooks.Stop[].hooks[].command]' "$settings")" "Stop hooks"
 json_applied "$settings" "$(claude_code_settings)" || fail "settings not applied after json_merge"
@@ -143,11 +143,11 @@ rm -f "$CLAUDE_CODE_WORKTREE_HOOK" "$CLAUDE_CODE_SUBAGENT_HOOK"
 replace_fn install_claude_code
 echo '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "other"}]}]}}' > "$settings"
 assert_exit 0 main
-assert_eq '["PostModelSwitch","PreToolUse","SessionEnd","Stop","WorktreeCreate","WorktreeRemove"]' "$(jq -c '.hooks | keys' "$settings")" \
+assert_eq '["PostModelSwitch","PreToolUse","SessionEnd","SessionStart","Stop","WorktreeCreate","WorktreeRemove"]' "$(jq -c '.hooks | keys' "$settings")" \
     "hooks registered with git wt"
 rm "$HOME/.local/bin/git-wt"
 assert_exit 1 main
-assert_eq '["PostModelSwitch","PreToolUse","Stop"]' "$(jq -c '.hooks | keys' "$settings")" "hooks left after git wt went"
+assert_eq '["PostModelSwitch","PreToolUse","SessionStart","Stop"]' "$(jq -c '.hooks | keys' "$settings")" "hooks left after git wt went"
 
 # Each account keeps a value of its own, and another WorktreeCreate hook keeps ours out of that
 # account only

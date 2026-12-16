@@ -65,23 +65,28 @@ codex_signed_in() {
     [ -n "$codex" ] && [ -x "$codex" ] && "$codex" login status &>/dev/null
 }
 
-# Codex keeps a hook's trust in config.toml under hooks.state."<hooks.json path>:pre_tool_use:<group
-# index>:<handler index>". A trusted_hash there that an edit to the entry outdated still counts, as
-# the codex step never edits the entry.
+# Codex keeps a hook's trust in config.toml under hooks.state."<hooks.json path>:<event, as in
+# pre_tool_use>:<group index>:<handler index>". A trusted_hash there that an
+# edit to the entry outdated still counts, as the codex step never edits the entry.
 # shellcheck disable=SC2088 # the paths as shown
-codex_hook_trusted() {
-    local hooks="$HOME/.codex/hooks.json" config="$HOME/.codex/config.toml" key state
+codex_hooks_trusted() {
+    local hooks="$HOME/.codex/hooks.json" config="$HOME/.codex/config.toml" keys state
     command -v jq &>/dev/null || manual_unknown "jq isn't installed" || return
     command -v yq &>/dev/null || manual_unknown "yq isn't installed" || return
     [ -f "$hooks" ] || manual_unknown "~/.codex/hooks.json doesn't exist; run bash setup.sh codex" || return
-    key="$(jq -r '[(.hooks.PreToolUse // []) | to_entries[] | .key as $group | (.value.hooks // []) | to_entries[]
-        | select(.value.command == "~/.codex/hooks/subagent-hook.sh") | "\($group):\(.key)"] | first // empty' \
+    # Each of our hooks' first entry, or null without one
+    keys="$(jq -c --arg path "$hooks" --arg manager "$MANAGER_HOOK_COMMAND" '
+        def key($event; $name; $command):
+            [(.hooks[$event] // []) | to_entries[] | .key as $group | (.value.hooks // []) | to_entries[]
+                | select(.value.command == $command) | "\($path):\($name):\($group):\(.key)"] | first;
+        [key("PreToolUse"; "pre_tool_use"; "~/.codex/hooks/subagent-hook.sh"),
+            key("SessionStart"; "session_start"; $manager)]' \
         "$hooks" 2>/dev/null)" || manual_unknown "couldn't read ~/.codex/hooks.json" || return
-    [ -n "$key" ] || manual_unknown "the hook isn't in ~/.codex/hooks.json; run bash setup.sh codex" || return
+    [[ "$keys" != *null* ]] || manual_unknown "a hook isn't in ~/.codex/hooks.json; run bash setup.sh codex" || return
     [ -f "$config" ] || return 1
     state="$(yq -p toml -o json -I=0 '.hooks.state // {}' "$config" 2>/dev/null)" ||
         manual_unknown "couldn't read ~/.codex/config.toml" || return
-    jq -e --arg key "$hooks:pre_tool_use:$key" '.[$key].trusted_hash != null' <<< "$state" &>/dev/null
+    jq -e --argjson keys "$keys" '. as $state | all($keys[]; $state[.].trusted_hash != null)' <<< "$state" &>/dev/null
 }
 
 # Your unarchived repositories, a page at a time

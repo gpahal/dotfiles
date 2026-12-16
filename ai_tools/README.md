@@ -63,6 +63,7 @@ Desktop notifications work in Ghostty, iTerm2, and kitty, inside tmux too. Elsew
 - **Status line (script).** [`claude-code/statusline.sh`](./claude-code/statusline.sh): `Opus 5.5 · high · ctx 43% · 5h 24% · main`.
 - **Subagents (script).** [`claude-code/subagent-hook.sh`](./claude-code/subagent-hook.sh) starts a Fable session's subagents on Opus. Under any other model they run on that model. Either way they run at the session's effort, not Claude Code's `medium`, unless the agent names a model or effort. Forks keep the session's model and effort. Auto mode still checks what these subagents do, but not their start.
 - **Worktrees (script).** [`claude-code/worktree-hook.sh`](./claude-code/worktree-hook.sh) puts `--worktree`, subagent, and background session worktrees under `~/.worktrees` with [`git wt`](../README.md#git), and removes clean, merged subagent worktrees when a session ends, but not on `/clear`. It copies the ignored paths `.worktreeinclude` lists; name an ignored directory, not a file inside one.
+- **Manager hook (script).** After compaction or a resume, [`role-hook.py`](./skills/productivity/manager/scripts/role-hook.py) reminds a conversation running the [manager](./skills/productivity/manager/SKILL.md) skill of its role. Other conversations get nothing.
 
 ### Two accounts
 
@@ -106,6 +107,8 @@ On macOS the file also gets the ChatGPT app's `[desktop]` settings **(script)**.
 
 **Subagents (script).** [`codex/subagent-hook.sh`](./codex/subagent-hook.sh), added to `~/.codex/hooks.json`, starts an Astra session's subagents on Sol at the session's effort, unless the agent names a model. Under any other model they keep that model. Codex runs it only after you trust it in `/hooks` (see [Manual steps](#manual-steps)).
 
+**Manager hook (script).** The same reminder as in [Claude Code](#settings), also added to `~/.codex/hooks.json`. It needs its own trust in `/hooks`.
+
 ## Antigravity
 
 Google's [Antigravity](https://antigravity.google/) runs on your Google AI subscription. The `agy` CLI installs with brew on both OSes, and on macOS so does the Antigravity app **(script)**. On Ubuntu, the app on the laptop can open the desktop over SSH. Brew updates both, so `agy update` isn't needed.
@@ -118,6 +121,7 @@ Google's [Antigravity](https://antigravity.google/) runs on your Google AI subsc
 - **Instructions and skills.** `agy` reads [`~/.gemini/AGENTS.md`](#user-level-instructions) and the skills in `~/.agents/skills`.
 - **Sandbox (script).** On Ubuntu, AppArmor stops programs making the user namespaces `agy`'s sandbox needs, so without help auto mode is off and the [code review council's](./skills/engineering/code-review/references/council.md) Gemini member can't run. The script adds the profile `/etc/apparmor.d/antigravity-cli`, which lets `agy`'s binary alone make them.
 - **Reviewer hook (script).** [`antigravity/reviewer-hook.sh`](./antigravity/reviewer-hook.sh), added to `~/.gemini/config/hooks.json`, runs before every tool call and does nothing outside a council review. In the council's Gemini member, it keeps commands in `agy`'s sandbox and allows only reading files and running commands. Your own hooks stay.
+- **Manager hook (script).** The same reminder as in [Claude Code](#settings), given at the first chance after `agy` compacts. T3 Code's `agy` doesn't run your hooks, so [`antigravity/GEMINI.md`](./antigravity/GEMINI.md), copied to `~/.gemini/GEMINI.md`, tells every `agy` agent to check its role after compaction.
 
 ### Logins
 
@@ -145,7 +149,7 @@ Merged into `~/.t3/userdata/settings.json` and `client-settings.json` **(script)
 - New threads use Claude Opus 5.5 at high effort, in auto mode, each in a worktree under `~/.t3/worktrees`. Your own model or effort is kept.
 - T3 Code has no setting for each provider's default model. A new **Codex** thread starts on T3 Code's own default, so pick GPT-6.2 Sol at high effort once and T3 Code remembers it. A new **Antigravity** thread starts on `agy`'s default model, which is Gemini 4 Neon at high effort.
 - A **Claude Backup** provider runs Claude Code on the backup account's `~/.claude-backup`, beside T3 Code's own **Claude**, which uses `~/.claude`. `claude-use` picks which one new threads use; see [Two accounts](#two-accounts).
-- The **Antigravity** provider is on, unless you turn it off. T3 Code runs `agy` in a profile of its own, with your `~/.gemini/AGENTS.md` and skills, and signs in to Antigravity in **Settings**, apart from `agy`.
+- The **Antigravity** provider is on, unless you turn it off. T3 Code runs `agy` in a profile of its own, with your `~/.gemini/AGENTS.md`, `~/.gemini/GEMINI.md`, and skills, and signs in to Antigravity in **Settings**, apart from `agy`.
 - Worktree setup actions that existed when the script ran block the agent; a later one needs `"async": false`.
 - T3 removes its worktrees 30 days after last activity, 15 after settling, after merge, or when their last thread is deleted, skipping ones in use or with uncommitted or untracked files. Ignored files such as `.env` go too, unless **Settings → Storage → Keep worktrees with local changes** is **Any local files**.
 - Projects auto-pull, threads settle after 10 idle days, and PRs squash-merge with agent credits removed, concise titles, and bullet-point descriptions.
@@ -210,7 +214,7 @@ One T3 Code server runs as a service, so the laptop and phone share it. Never st
    - Run `codex login`.
    - Run `agy login`. The Antigravity app shares its login.
    - In T3 Code's **Settings**, sign in to Antigravity. T3 Code keeps this login apart from `agy`'s.
-2. **Codex subagent hook.** In Codex, run `/hooks` and trust the `PreToolUse` hook `~/.codex/hooks/subagent-hook.sh`. See [Settings](#settings-1).
+2. **Codex hooks.** In Codex, run `/hooks` and trust the `PreToolUse` hook `~/.codex/hooks/subagent-hook.sh` and the `SessionStart` hook that runs the manager skill's `role-hook.py`. See [Settings](#settings-1).
 3. **Notifications.** In **System Settings → Notifications**, allow notifications with the **Persistent** style for:
    - Claude and T3 Code. `manual-steps` opens the ones it can tell aren't set.
    - Any terminal other than Ghostty.
@@ -228,7 +232,7 @@ Over SSH, logins print a link to open on the laptop.
 1. **Sudo work.** If setup ran without a terminal, run `bash setup.sh claude-desktop codex antigravity t3-code` from one.
 2. **Claude Code.** `claude-main auth login`, then `claude-backup auth login`, signing in with the backup account.
 3. **Codex.** Turn on device code login in ChatGPT's **Settings → Security**, then `codex login --device-auth`.
-4. **Codex subagent hook.** In Codex, run `/hooks` and trust the `PreToolUse` hook `~/.codex/hooks/subagent-hook.sh`. See [Settings](#settings-1).
+4. **Codex hooks.** In Codex, run `/hooks` and trust the `PreToolUse` hook `~/.codex/hooks/subagent-hook.sh` and the `SessionStart` hook that runs the manager skill's `role-hook.py`. See [Settings](#settings-1).
 5. **Antigravity.** Over SSH, run `agy login`, open the link on the laptop, and paste the code it shows.
 6. **Claude in Chrome.** At the desktop, see [Browser (Claude in Chrome)](#browser-claude-in-chrome).
 7. **T3 Code.** Connect to the [service](#t3-code-on-ubuntu):

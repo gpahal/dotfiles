@@ -1,6 +1,7 @@
 #!/bin/bash
 
-# Project manager journal ordering and worktree release guard, in a disposable Git repo.
+# Project manager journal ordering, role reminder hook and worktree release guard, in a disposable
+# Git repo.
 # shellcheck source=lib.sh
 source "$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
 
@@ -14,6 +15,10 @@ git_commit "$repo" -m start
 cd "$repo"
 head="$(git rev-parse HEAD)"
 git worktree add -q --detach "$tree" "$head"
+
+# The conversation that the journal records and the hook looks for
+unset T3CODE_THREAD_ID CLAUDE_CODE_SESSION_ID ANTIGRAVITY_CONVERSATION_ID
+export CODEX_THREAD_ID=mine
 
 journal() {
     python3 "$scripts/journal.py" "$@"
@@ -50,11 +55,51 @@ assert_exit 1 journal C 8 takeover2 - takeover B
 assert_exit 0 journal C 8 takeover3 - takeover confirmed-inactive:B
 assert_exit 1 journal B 9 late-result test "done" result
 assert_exit 0 journal C 9 finish test "done" result
+
+# Which conversations the hook reminds of the role. CODEX_THREAD_ID stays set to the manager's, as in
+# an agent started from its shell.
+reminded() {
+    local out
+    out="$(python3 "$scripts/role-hook.py" <<< "$1")" || fail "the hook failed"
+    if [[ "$out" == *"owner $2,"* ]]; then echo yes; else echo "no$out"; fi
+}
+session() {
+    jq -nc --arg id "$1" --arg cwd "$tree" '{hook_event_name: "SessionStart", source: "compact", session_id: $id, cwd: $cwd}'
+}
+transcript="$SANDBOX/transcript.jsonl"
+agy_call() {
+    jq -nc --arg id "$1" --arg cwd "$tree" --arg transcript "$transcript" \
+        '{hookEventName: "PreInvocation", conversationId: $id, cwd: $cwd, transcriptPath: $transcript}'
+}
+assert_eq yes "$(reminded "$(session mine)" C)" "the manager's conversation"
+assert_eq no "$(reminded "$(session other)" C)" "an agent started from the manager's shell"
+assert_eq no "$(reminded 'not json' C)" "input the hook can't read"
+echo '{"type":"USER_INPUT","content":"\"type\":\"CHECKPOINT\""}' > "$transcript"
+assert_eq no "$(reminded "$(agy_call mine)" C)" "agy before a compaction"
+echo '{"type":"CHECKPOINT","content":"summary"}' >> "$transcript"
+assert_eq yes "$(reminded "$(agy_call mine)" C)" "agy after a compaction"
+assert_eq no "$(reminded "$(agy_call other)" C)" "another agy conversation"
+echo '{"type":"SYSTEM_MESSAGE","content":"[manager role reminder]"}' >> "$transcript"
+assert_eq no "$(reminded "$(agy_call mine)" C)" "agy once reminded"
+echo '{"type":"CHECKPOINT","content":"summary"}' >> "$transcript"
+assert_eq yes "$(reminded "$(agy_call mine)" C)" "agy after the next compaction"
+# An agy agent's own check, where the manager's shell leaves the manager's other IDs set
+checked() {
+    if [[ "$(cd "$tree" && ANTIGRAVITY_CONVERSATION_ID="$1" python3 "$scripts/role-hook.py" --check)" == *"owner C,"* ]]; then echo yes; else echo no; fi
+}
+assert_eq "yes no" "$(checked mine) $(checked other)" "agy agents that check"
+# A journal it can't read never counts as a role that's gone
+chmod 770 "$repo/.scratch"
+assert_contains "$(ANTIGRAVITY_CONVERSATION_ID=mine python3 "$scripts/role-hook.py" --check)" "Couldn't read"
+chmod 700 "$repo/.scratch"
+assert_exit 0 journal C 10 released - off switch
+assert_eq no "$(reminded "$(session mine)" C)" "a released role"
+
 cd "$repo"
 log="$repo/.scratch/manager.jsonl"
-assert_eq 10 "$(jq -s length "$log")" "one record per accepted event across worktrees"
+assert_eq 11 "$(jq -s length "$log")" "one record per accepted event across worktrees"
 printf '{' >> "$log"
-assert_exit 1 journal C 10 rewrite test note repair
+assert_exit 1 journal C 11 rewrite test note repair
 mv "$log" "$log.broken"
 ln -s "$log.broken" "$log"
 assert_exit 1 journal

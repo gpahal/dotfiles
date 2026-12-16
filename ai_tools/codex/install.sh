@@ -1,10 +1,11 @@
 #!/bin/bash
 set -euo pipefail
 
-# Install the Codex CLI, and set Codex's config, instructions, and subagent hook.
-# The config includes the ChatGPT app's [desktop] settings. The hook starts an Astra lead's subagents
-# on Sol, and runs once you trust it in Codex's /hooks, a manual step: Codex keys that trust to the
-# hook's entry in hooks.json, so the step adds the entry once and never edits it.
+# Install the Codex CLI, and set Codex's config, instructions, and hooks.
+# The config includes the ChatGPT app's [desktop] settings. The subagent hook starts an Astra lead's
+# subagents on Sol, and the manager hook reminds a conversation running the manager skill of its role
+# after compaction. Each runs once you trust it in Codex's /hooks, a manual step: Codex keys that
+# trust to the hook's entry in hooks.json, so the step adds the entry once and never edits it.
 # Installs a cask, and on Ubuntu installs apt packages and loads AppArmor's bwrap profile, whatever
 # HOME is; test in a macOS VM or spare Mac, and an Ubuntu VM.
 
@@ -22,6 +23,8 @@ source "$DOTFILES_DIR/ai_tools/lib/tool-home.sh"
 source "$DOTFILES_DIR/ai_tools/lib/dev-trust.sh"
 # shellcheck source=../lib/bwrap.sh
 source "$DOTFILES_DIR/ai_tools/lib/bwrap.sh"
+# shellcheck source=../lib/manager-hook.sh
+source "$DOTFILES_DIR/ai_tools/lib/manager-hook.sh"
 
 # shellcheck disable=SC2034 # run_steps reads it
 STEP_NEEDS="homebrew"
@@ -293,6 +296,26 @@ hook_files() {
     "$1" "$DOTFILES_DIR/ai_tools/codex/subagent-hook.sh" "$CODEX_SUBAGENT_HOOK"
 }
 
+# The jq filter adding the manager hook to hooks.json unless some SessionStart group runs it
+codex_manager_hook_filter() {
+    # shellcheck disable=SC2016 # jq variables, not shell ones
+    printf '%s\n' '(.hooks.SessionStart // []) as $groups
+        | if any($groups[]?.hooks[]?; .command == "'"$MANAGER_HOOK_COMMAND"'") then .
+          else .hooks.SessionStart = $groups + [{
+              "hooks": [{"type": "command", "command": "'"$MANAGER_HOOK_COMMAND"'", "timeout": 10}]}] end'
+}
+
+register_codex_manager_hook() {
+    local shown
+    shown="$(shown_path "$CODEX_HOOKS")"
+    if json_applied "$CODEX_HOOKS" "$(codex_manager_hook_filter)"; then
+        echo "  The manager hook is already in $shown"
+        return 0
+    fi
+    json_merge "$CODEX_HOOKS" "$(codex_manager_hook_filter)" || return 1
+    echo "  Added the manager hook to $shown; trust it in Codex's /hooks"
+}
+
 # The jq filter adding the subagent hook to hooks.json unless some PreToolUse group runs it. Under
 # multi-agent v2 the tool is collaborationspawn_agent, and a matcher of only word characters must
 # match the whole name, so the matcher is a regex.
@@ -431,8 +454,9 @@ status() {
         fi
         user_instructions_files status_file
         hook_files status_file
-        if status_require_cmd jq "Subagent hook in ~/.codex/hooks.json"; then
+        if status_require_cmd jq "Hooks in ~/.codex/hooks.json"; then
             status_check "Subagent hook in ~/.codex/hooks.json" json_applied "$CODEX_HOOKS" "$(codex_hooks_filter)"
+            status_check "Manager hook in ~/.codex/hooks.json" json_applied "$CODEX_HOOKS" "$(codex_manager_hook_filter)"
         fi
         codex_items
         items_status codex_credentials_private
@@ -459,9 +483,10 @@ apply() {
     configure_codex || result=1
     echo "  User-level instructions:"
     user_instructions_files copy_file || result=1
-    echo "  Subagent hook:"
+    echo "  Hooks:"
     hook_files copy_file || result=1
     register_codex_hook || result=1
+    register_codex_manager_hook || result=1
     if is_ubuntu; then
         codex_items
         items_apply codex_credentials_private || result=1

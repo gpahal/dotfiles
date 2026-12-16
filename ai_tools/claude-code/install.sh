@@ -2,7 +2,8 @@
 set -euo pipefail
 
 # Install Claude Code and set both accounts' settings, status line, hooks, and instructions.
-# The subagent hook starts a Fable lead's subagents on Opus, and every lead's at its own effort.
+# The subagent hook starts a Fable lead's subagents on Opus, and every lead's at its own effort. The
+# manager hook reminds a conversation running the manager skill of its role after compaction.
 #
 # The main account uses Claude Code's default home, ~/.claude, and the backup account ~/.claude-backup,
 # which gets the same settings and instructions. Each also trusts ~/Dev and its git repos
@@ -23,6 +24,8 @@ source "$DOTFILES_DIR/ai_tools/lib/tool-home.sh"
 source "$DOTFILES_DIR/ai_tools/lib/dev-trust.sh"
 # shellcheck source=../lib/bwrap.sh
 source "$DOTFILES_DIR/ai_tools/lib/bwrap.sh"
+# shellcheck source=../lib/manager-hook.sh
+source "$DOTFILES_DIR/ai_tools/lib/manager-hook.sh"
 
 # shellcheck disable=SC2034 # run_steps reads it
 STEP_NEEDS="homebrew"
@@ -397,6 +400,8 @@ claude_code_settings() {
         settings+='| remove_hook("PreToolUse"; "'"$hook"'")
             | remove_hook("PostModelSwitch"; "'"$hook"'")'
     fi
+    # No matcher: compaction and resume are the sources that matter, and the hook is silent on others
+    settings+='| .hooks.SessionStart |= add_hook("'"$MANAGER_HOOK_COMMAND"'"; 10)'
     printf '%s\n' "$settings"
 }
 
@@ -409,13 +414,13 @@ configure_claude_code() {
     settings="$(claude_code_settings "${1:-true}" "${2:-true}")"
     if json_applied "$CLAUDE_CODE_SETTINGS" "$settings"; then
         echo "  Push notifications, Remote Control off, auto mode, no auto memory, transcript retention,"
-        echo "  model, TUI, worktree, subagent, status line, and data-sharing settings are already set"
+        echo "  model, TUI, hook, status line, and data-sharing settings are already set"
         return 0
     fi
     json_merge "$CLAUDE_CODE_SETTINGS" "$settings" || return 1
     echo "  Turned on push notifications and auto mode by default, turned off Remote Control at startup"
-    echo "  and auto memory, kept transcripts 90 days, set the model, TUI, worktree, subagent, and status"
-    echo "  line settings, and opted out of error reports, surveys, and feedback"
+    echo "  and auto memory, kept transcripts 90 days, set the model, TUI, hook, and status line"
+    echo "  settings, and opted out of error reports, surveys, and feedback"
 }
 
 # Prints the jq filter trusting each of dev_trust_dirs, or nothing without ~/Dev

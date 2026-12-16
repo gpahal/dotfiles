@@ -34,10 +34,12 @@ def compacted(transcript):
 
 
 def reminder(state):
-    unfinished = sum(status not in ("done", "cleaned", "stopped") for status in state["jobs"].values())
+    jobs = list(state["jobs"].values())
+    ended = jobs.count("done") + jobs.count("stopped")
+    unfinished = len(jobs) - ended - jobs.count("cleaned")
     return (f"{MARKER} This conversation is still the active project manager: owner {state['owner']}, "
-            f"journal sequence {state['seq']}, {unfinished} unfinished jobs. Before anything else reread "
-            f"{SKILL} and recover as it says. Until the user releases the role, delegate the work, "
+            f"journal sequence {state['seq']}, {unfinished} unfinished jobs, "
+            f"{ended} ended but not cleaned up. Before anything else reread {SKILL} and recover as it says. Until the user releases the role, delegate the work, "
             "run one-off commands only in the background, and never block, wait or poll.")
 
 
@@ -55,11 +57,14 @@ def active():
 def main():
     call = json.load(sys.stdin)
     antigravity = "conversationId" in call
-    if call.get("agent_id") or (antigravity and not compacted(call["transcriptPath"])):
+    if call.get("agent_id"):
         return
     os.chdir(call.get("cwd") or call["workspacePaths"][0])
     state = active()
     if state is None or call["conversationId" if antigravity else "session_id"] not in state["conversations"]:
+        return
+    # Last, since it reads a whole transcript before each of agy's model calls
+    if antigravity and not compacted(call["transcriptPath"]):
         return
     if antigravity:
         print(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": reminder(state)}}]}))
@@ -70,7 +75,7 @@ def main():
 
 def check():
     state = active()
-    mine = journal.yours(state, os.environ["ANTIGRAVITY_CONVERSATION_ID"]) if state else False
+    mine = journal.yours(state, os.environ.get("ANTIGRAVITY_CONVERSATION_ID")) if state else False
     if mine:
         return reminder(state)
     if mine is None:

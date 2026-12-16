@@ -96,12 +96,13 @@ def lock(stream, write):
 
 # An unanswered question survives a correction or lesson. Stop/release never implies success.
 transitions = {
-    "claim": ({None}, "claimed"),
+    "queue": ({None}, "queued"),
+    "claim": ({None, "queued"}, "claimed"),
     "started": ({"claimed"}, "running"),
     "question": ({"claimed", "running"}, "blocked"),
     "answer": ({"blocked"}, "answered"),
-    "ack": ({"answered"}, "running"),
-    "stop": ({"claimed", "running", "blocked", "answered"}, "stopped"),
+    "ack": ({"answered", "running"}, "running"),  # an answer, or a correction
+    "stop": ({"queued", "claimed", "running", "blocked", "answered"}, "stopped"),
     "done": ({"running"}, "done"),
     "cleaned": ({"done", "stopped"}, "cleaned"),
 }
@@ -156,7 +157,16 @@ def replay(stream):
 
 
 # Every result repeats the role, since a long or compacted conversation can lose the skill's text.
-def show(state):
+# It counts the cleaned jobs and leaves out their events, and who held the role before, unless
+# everything is asked for.
+def show(state, everything=False):
+    if not everything:
+        cleaned = {job for job, status in state["jobs"].items() if status == "cleaned"}
+        state["jobs"] = {job: status for job, status in state["jobs"].items() if job not in cleaned}
+        state["cleaned"] = len(cleaned)
+        if "events" in state:
+            state["events"] = [e for e in state["events"]
+                               if e["job"] not in cleaned and e["action"] not in ("start", "off", "takeover")]
     if state["owner"]:
         state["yours"] = yours(state, client_id())
         skill = Path(__file__).resolve().parent.parent / "SKILL.md"
@@ -167,7 +177,10 @@ def show(state):
 
 
 def main(args):
-    require(not args or len(args) == 6, "Usage: journal.py [OWNER SEQ EVENT JOB ACTION DETAIL]")
+    everything = args == ["--all"]
+    if everything:
+        args = []
+    require(not args or len(args) == 6, "Usage: journal.py [--all | OWNER SEQ EVENT JOB ACTION DETAIL]")
     stream = journal(bool(args))
     if stream is None:
         show(dict(replay([])[0], events=[]))
@@ -193,7 +206,7 @@ def main(args):
                 state["result"] = "recorded"
         else:
             state["events"] = list(seen.values())
-    show(state)
+    show(state, everything)
 
 
 if __name__ == "__main__":

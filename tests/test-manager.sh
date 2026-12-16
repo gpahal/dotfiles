@@ -102,14 +102,26 @@ assert_contains "$(env "${moved[@]}" python3 "$scripts/role-hook.py" --check)" "
 chmod 770 "$repo/.scratch"
 assert_contains "$(ANTIGRAVITY_CONVERSATION_ID=mine python3 "$scripts/role-hook.py" --check)" "Couldn't read"
 chmod 700 "$repo/.scratch"
-assert_exit 0 journal C 11 released - off switch
+# A queued job is claimed once there's room, and a running one can acknowledge a correction
+assert_exit 0 journal C 11 wait later queue goal
+assert_exit 1 journal C 12 early later started worker
+assert_exit 0 journal C 12 room later claim goal
+assert_exit 0 journal C 13 live2 later started worker
+assert_exit 0 journal C 14 corrected later ack v2
+# A cleaned job stays in the journal, but out of what it prints by default
+assert_exit 0 journal C 15 released-checkout test cleaned removed
+assert_eq '{"later":"running"} 1 false' "$(journal | jq -r '"\(.jobs) \(.cleaned) \(any(.events[]; .job == "test"))"')" \
+    "the journal without its cleaned job"
+assert_eq '"cleaned" true' "$(journal --all | jq -r '"\(.jobs.test | tojson) \(any(.events[]; .job == "test"))"')" "the whole journal"
+assert_exit 1 journal C 16 again test claim scope
+assert_exit 0 journal C 16 released - off switch
 assert_eq no "$(reminded "$(session mine)" C)" "a released role"
 
 cd "$repo"
 log="$repo/.scratch/manager.jsonl"
-assert_eq 12 "$(jq -s length "$log")" "one record per accepted event across worktrees"
+assert_eq 17 "$(jq -s length "$log")" "one record per accepted event across worktrees"
 printf '{' >> "$log"
-assert_exit 1 journal C 12 rewrite test note repair
+assert_exit 1 journal C 17 rewrite test note repair
 mv "$log" "$log.broken"
 ln -s "$log.broken" "$log"
 assert_exit 1 journal
@@ -118,7 +130,10 @@ assert_eq '{' "$(tail -c 1 "$log.broken")" "torn record preserved"
 guard="$scripts/check-release.sh"
 assert_exit 0 "$guard" "$tree" "$head" -
 assert_exit 1 "$guard" "$repo" "$head" main
-assert_exit 1 "$guard" "$tree" changed -
+assert_exit 0 "$guard" "$tree" "${head:0:10}" -
+assert_exit 1 "$guard" "$tree" "$(git rev-parse --short=10 HEAD:tracked)" -
+# A name would match whatever the checkout is at
+assert_exit 1 "$guard" "$tree" HEAD -
 assert_exit 1 "$guard" "$tree" "$head" main
 git worktree lock "$tree"
 assert_exit 1 "$guard" "$tree" "$head" -
@@ -131,6 +146,16 @@ for flag in assume-unchanged skip-worktree; do
     git -C "$tree" update-index "--no-$flag" tracked
     echo original > "$tree/tracked"
 done
+# What git wt calls rebuildable doesn't keep a worktree. Without its list, any ignored file does.
+echo node_modules/ >> .git/info/exclude
+mkdir "$tree/node_modules"
+touch "$tree/node_modules/dependency"
+stub git-wt 'exit 1'
+assert_exit 1 "$guard" "$tree" "$head" -
+assert_contains "$RUN_OUTPUT" "node_modules/"
+rm "$STUB_DIR/git-wt"
+export PATH="$REPO_DIR/git/bin:$PATH"
+assert_exit 0 "$guard" "$tree" "$head" -
 mkdir "$tree/.scratch"
 touch "$tree/.scratch/only-copy"
 assert_exit 1 "$guard" "$tree" "$head" -

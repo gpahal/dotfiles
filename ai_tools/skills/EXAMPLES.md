@@ -105,7 +105,7 @@ Meanwhile, try to get the tests under 30 seconds. Runner only, five attempts.
 Exclude drafts from the filter.
 ```
 
-The manager routes the correction to the inbox worker. It brings decisions back to you as they arise. You can switch clients by releasing the role here, then invoking the skill there. The log follows linked worktrees. Worker sessions and permission prompts stay with their original host.
+The manager routes the correction to the inbox worker. It brings decisions back to you as they arise. It starts up to four independent jobs, then adds more up to 8 while memory, disk and usage limits allow. Each worker can run up to two subagents of its own, with at most 20 agents in total. Ask for a lower limit in any message. You can switch clients by releasing the role here, then invoking the skill there. The log follows linked worktrees. Worker sessions and permission prompts stay with their original host.
 
 ```text
 /manager off

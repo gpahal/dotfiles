@@ -70,9 +70,8 @@ def journal(write, root=None):
         return None
     directory = os.open(scratch, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        info = os.fstat(directory)
-        require(info.st_uid == os.getuid() and not info.st_mode & 0o022,
-                "Require user-owned .scratch without group or world write access")
+        require(artifacts.only_owner_writes(directory),
+                "Require a user-owned .scratch that only you can write to")
         access = (os.O_RDWR | os.O_APPEND | os.O_CREAT) if write else os.O_RDONLY
         try:
             fd = os.open("manager.jsonl", access | os.O_NOFOLLOW | os.O_NONBLOCK,
@@ -423,7 +422,7 @@ def prepare(state, event, root):
                             for other, name in state["targets"].items()), "Target already integrating")
     if action == "done" and job in state["keys"]:
         try:
-            event["stamp"] = artifacts.stamp(artifacts.location(root, detail))
+            event["stamp"] = artifacts.stamp(root, detail)
         except FileNotFoundError:
             raise SystemExit("Publish the artifact before accepting it")
 
@@ -442,7 +441,7 @@ def prepare(state, event, root):
         check = state["computes"].get(key, {})
         if check.get("artifact"):
             try:
-                current = artifacts.stamp(artifacts.location(root, check["artifact"]))
+                current = artifacts.stamp(root, check["artifact"])
             except OSError:
                 current = None
             require(current == check["stamp"], "Artifact missing or changed. Invalidate the computation.")

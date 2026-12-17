@@ -118,7 +118,7 @@ Google's [Antigravity](https://antigravity.google/) runs on your Google AI subsc
 - **Defaults.** `agy` starts in auto mode, which runs commands in its sandbox and asks before risky ones outside it. The script leaves the mode at `agy`'s default, since `agy` drops a setting equal to its default.
 - **Model (script).** Gemini 4 Neon at high effort. Your own model is kept.
 - **Settings (script).** In `~/.gemini/antigravity-cli/settings.json`: notifications on, feedback surveys off, context and quota usage around the prompt, and `~/Dev` and its git repos trusted, as for [Claude Code](#settings). Entries you add stay.
-- **Instructions and skills.** `agy` reads [`~/.gemini/AGENTS.md`](#user-level-instructions) and the skills in `~/.agents/skills`.
+- **Instructions and skills.** `agy` reads [`~/.gemini/AGENTS.md`](#user-level-instructions) and the skills in `~/.gemini/config/skills` (and `~/.agents/skills`).
 - **Sandbox (script).** On Ubuntu, AppArmor stops programs making the user namespaces `agy`'s sandbox needs, so without help auto mode is off and the [code review council's](./skills/engineering/code-review/references/council.md) Gemini member can't run. The script adds the profile `/etc/apparmor.d/antigravity-cli`, which lets `agy`'s binary alone make them.
 - **Reviewer hook (script).** [`antigravity/reviewer-hook.sh`](./antigravity/reviewer-hook.sh), added to `~/.gemini/config/hooks.json`, runs before every tool call and does nothing outside a council review. In the council's Gemini member, it keeps commands in `agy`'s sandbox and allows only reading files and running commands. Your own hooks stay.
 - **Manager hook (script).** The same reminder as in [Claude Code](#settings), given at the first chance after `agy` compacts. T3 Code's `agy` doesn't run your hooks, so the line in [`antigravity/GEMINI.md`](./antigravity/GEMINI.md), added to `~/.gemini/GEMINI.md`, tells every `agy` agent to check its role after compaction. Your own rules there stay.
@@ -149,7 +149,7 @@ Merged into `~/.t3/userdata/settings.json` and `client-settings.json` **(script)
 - New threads use Claude Opus 5.5 at high effort, in auto mode, each in a worktree under `~/.t3/worktrees`. Your own model or effort is kept.
 - T3 Code has no setting for each provider's default model. A new **Codex** thread starts on T3 Code's own default, so pick GPT-6.2 Sol at high effort once and T3 Code remembers it. A new **Antigravity** thread starts on `agy`'s default model, which is Gemini 4 Neon at high effort.
 - A **Claude Backup** provider runs Claude Code on the backup account's `~/.claude-backup`, beside T3 Code's own **Claude**, which uses `~/.claude`. `claude-use` picks which one new threads use; see [Two accounts](#two-accounts).
-- The **Antigravity** provider is on, unless you turn it off. T3 Code runs `agy` in a profile of its own, with your `~/.gemini/AGENTS.md`, `~/.gemini/GEMINI.md`, and skills, and signs in to Antigravity in **Settings**, apart from `agy`.
+- The **Antigravity** provider is on, unless you turn it off. T3 Code runs `agy` in a profile of its own, linking your `~/.gemini/AGENTS.md`, `~/.gemini/GEMINI.md`, and `~/.gemini/config/skills` into it, and signs in to Antigravity in **Settings**, apart from `agy`.
 - Worktree setup actions that existed when the script ran block the agent; a later one needs `"async": false`.
 - T3 removes its worktrees 30 days after last activity, 15 after settling, after merge, or when their last thread is deleted, skipping ones in use or with uncommitted or untracked files. Ignored files such as `.env` go too, unless **Settings → Storage → Keep worktrees with local changes** is **Any local files**.
 - Projects auto-pull, threads settle after 10 idle days, and PRs squash-merge with agent credits removed, concise titles, and bullet-point descriptions.
@@ -181,7 +181,7 @@ The script turns off Claude Code's error reporting, surveys, and feedback, Codex
 
 [`skills`](./skills/README.md) covers four workflows. [Follow the examples](./skills/EXAMPLES.md) to plan and build a feature, improve a metric, review code or deliver a PR. Utilities come last.
 
-The `skills` step copies each into `~/.agents/skills`, where `agy` finds them, and links it from `~/.claude/skills` and `~/.claude-backup/skills` **(script)**, deleting every other entry in them except dot-entries and Claude Code's `synced`. `--status` lists what it would delete. Edit skills in the repo and re-run the step. `code-review` replaces Claude Code's bundled one, and supports a council or a review loop on request. Outside T3 sign in to each selected CLI (`claude`, `codex` or `agy`).
+The `skills` step copies each into `~/.agents/skills` and links it from `~/.claude/skills`, `~/.claude-backup/skills`, and `~/.gemini/config/skills` **(script)**, deleting every other entry in them except dot-entries and Claude Code's `synced`. `--status` lists what it would delete. Edit skills in the repo and re-run the step. `code-review` replaces Claude Code's bundled one, and supports a council or a review loop on request. Outside T3 sign in to each selected CLI (`claude`, `codex` or `agy`).
 
 ## Ubuntu
 

@@ -1,13 +1,14 @@
 #!/bin/bash
 set -euo pipefail
 
-# Install the repo's skills for Codex and Claude Code.
+# Install the repo's skills for Codex, Claude Code, and Antigravity.
 #
-# Codex gets a copy of each skill in ~/.agents/skills, and Claude Code a link to that copy in
-# ~/.claude/skills and in the backup account's ~/.claude-backup/skills. The repo owns these dirs: a run
-# replaces a copy that differs from the repo, and deletes every entry that isn't a repo skill, such
-# as a skill installed from elsewhere or one the repo no longer has. Dot-entries, and Claude Code's
-# synced in each account's skills dir, stay.
+# Codex gets a copy of each skill in ~/.agents/skills, and Claude Code and Antigravity get links to
+# that copy in ~/.claude/skills, the backup account's ~/.claude-backup/skills, and
+# ~/.gemini/config/skills (which T3 Code also links into its Antigravity profile). The repo owns
+# these dirs: a run replaces a copy that differs from the repo, and deletes every entry that isn't a
+# repo skill, such as a skill installed from elsewhere or one the repo no longer has. Dot-entries,
+# and Claude Code's synced in each Claude account's skills dir, stay.
 
 # shellcheck source=../../lib/common.sh
 source "$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/lib/common.sh"
@@ -15,19 +16,40 @@ source "$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/lib/com
 AGENTS_SKILLS="$HOME/.agents/skills"
 CLAUDE_SKILLS="$HOME/.claude/skills"
 CLAUDE_BACKUP_SKILLS="$HOME/.claude-backup/skills"
+GEMINI_SKILLS="$HOME/.gemini/config/skills"
 
-# Succeeds when Claude Code reads ~/.claude or ~/.claude-backup. With CLAUDE_CONFIG_DIR elsewhere, the
-# step installs the skills for Codex only, and leaves both accounts' skills alone, as the
-# claude-code step does their homes.
+# Succeeds when Claude Code reads ~/.claude or ~/.claude-backup. With CLAUDE_CONFIG_DIR elsewhere,
+# setup leaves both accounts' skills alone, as the claude-code step does their homes.
 claude_skills_on() {
     tool_home_is "${CLAUDE_CONFIG_DIR:-}" "$HOME/.claude" || tool_home_is "${CLAUDE_CONFIG_DIR:-}" "$HOME/.claude-backup"
 }
 
-# The skills dirs Claude Code reads, one per account, when it reads them
-claude_skill_dirs() {
-    claude_skills_on || return 0
-    echo "$CLAUDE_SKILLS"
-    echo "$CLAUDE_BACKUP_SKILLS"
+# Succeeds when Antigravity reads ~/.gemini, or a T3 Code Antigravity profile (which links
+# ~/.gemini/config/skills into itself).
+gemini_skills_on() {
+    tool_home_is "${GEMINI_HOME:-}" "$HOME/.gemini" && return 0
+    local home base rel
+    home="$(cd -P -- "$GEMINI_HOME" 2>/dev/null && pwd)" || home="${GEMINI_HOME%/}"
+    base="$(cd -P -- "$HOME/.t3/userdata/providers/antigravity" 2>/dev/null && pwd)" ||
+        base="$HOME/.t3/userdata/providers/antigravity"
+    case "$home" in
+        "$base"/*)
+            rel="${home#"$base"/}"
+            [ -n "$rel" ] && [[ "$rel" != */* ]] && [ "$rel" != . ] && [ "$rel" != .. ] && return 0
+            ;;
+    esac
+    return 1
+}
+
+# The linked skills dirs for Claude Code and Antigravity, when each uses its default home
+linked_skill_dirs() {
+    if claude_skills_on; then
+        echo "$CLAUDE_SKILLS"
+        echo "$CLAUDE_BACKUP_SKILLS"
+    fi
+    if gemini_skills_on; then
+        echo "$GEMINI_SKILLS"
+    fi
 }
 
 # Succeeds when a name is safe to use as a directory name under the skills dirs, which the step
@@ -92,28 +114,183 @@ skill_current() {
         [ "$(skill_executables "$src")" == "$(skill_executables "$dest")" ]
 }
 
-# skill_linked <Claude Code skills dir> <name>
+# skill_linked <linked skills dir> <name>
 skill_linked() {
     [ -L "$1/$2" ] && [ "$(readlink "$1/$2")" == "$AGENTS_SKILLS/$2" ]
 }
 
 skill_dirs() {
     echo "$AGENTS_SKILLS"
-    claude_skill_dirs
+    linked_skill_dirs
 }
 
-# Prints the first Claude Code skills dir that exists and is ~/.agents/skills, or one is inside the
-# other, through a symlink. Installing there would replace the copy with the link to itself.
+# Canonicalize a path left-to-right (like realpath -m), following existing and dangling symlinks
+# before resolving `..`, so symlinked ancestors and fresh installs can't bypass overlap checks.
+resolve_skill_path() {
+    local p="$1" out="" seg rest cand target hops=0
+    case "$p" in
+        /*) ;;
+        *) p="$PWD/$p" ;;
+    esac
+    while [ -n "$p" ]; do
+        while [ "${p#/}" != "$p" ]; do
+            p="${p#/}"
+        done
+        [ -n "$p" ] || break
+        case "$p" in
+            */*) seg="${p%%/*}"; rest="${p#*/}" ;;
+            *) seg="$p"; rest="" ;;
+        esac
+        case "$seg" in
+            .) p="$rest" ;;
+            ..) out="${out%/*}"; p="$rest" ;;
+            *)
+                cand="$out/$seg"
+                if [ -L "$cand" ]; then
+                    hops=$((hops + 1))
+                    [ "$hops" -le 40 ] || return 1
+                    target="$(readlink "$cand")" || return 1
+                    case "$target" in
+                        /*) out=""; p="${target}${rest:+/$rest}" ;;
+                        *) p="${target}${rest:+/$rest}" ;;
+                    esac
+                else
+                    out="$cand"
+                    p="$rest"
+                fi
+                ;;
+        esac
+    done
+    printf '%s\n' "${out:-/}"
+}
+
+shown_dir() {
+    case "$1" in
+        "$DOTFILES_DIR"/*) printf '%s\n' "${1#"$DOTFILES_DIR"/}" ;;
+        "$HOME"/*) shown "$1" ;;
+        *) printf '%s\n' "$1" ;;
+    esac
+}
+
+# Deepest existing directory ancestor of a canonical path, and its remaining tail.
+# Sets ANCESTOR_DIR and ANCESTOR_TAIL.
+existing_ancestor() {
+    local p="$1" tail=""
+    while [ ! -d "$p" ] && [ "$p" != / ]; do
+        tail="/${p##*/}$tail"
+        p="${p%/*}"
+        [ -n "$p" ] || p=/
+    done
+    ANCESTOR_DIR="$p"
+    ANCESTOR_TAIL="$tail"
+}
+
+# On Linux, map a canonical path to "<major:minor><tab><underlying-fs-path>" via /proc/self/mountinfo
+# so overlapping bind mounts (including nested ones) are caught. Prints nothing without mountinfo.
+mount_target() {
+    local file="${DOTFILES_MOUNTINFO:-/proc/self/mountinfo}"
+    [ -r "$file" ] || return 1
+    awk -v path="${1:-/}" '
+        function unesc(s) {
+            gsub(/\\040/, " ", s); gsub(/\\011/, "\t", s)
+            gsub(/\\012/, "\n", s); gsub(/\\134/, "\\\\", s)
+            return s
+        }
+        {
+            dev = $3; root = unesc($4); mp = unesc($5)
+            mp_norm = (mp == "/" ? "" : mp)
+            if (path == mp || (mp == "/" && substr(path, 1, 1) == "/") ||
+                substr(path, 1, length(mp_norm) + 1) == mp_norm "/") {
+                if (length(mp) >= best_len) {
+                    best_len = length(mp)
+                    best_dev = dev
+                    rel = (mp == "/" ? path : substr(path, length(mp_norm) + 1))
+                    if (rel == "") rel = "/"
+                    best_path = (root == "/" ? rel : (rel == "/" ? root : root rel))
+                }
+            }
+        }
+        END {
+            if (best_dev != "") printf "%s\t%s\n", best_dev, best_path
+        }
+    ' "$file"
+}
+
+# Succeeds when two resolved paths are the same directory or one contains the other, either
+# lexically, by filesystem identity (-ef, including case-folded missing tails), or by Linux
+# mountinfo underlying (device, path) for bind mounts.
+paths_overlap() {
+    local a="${1%/}" b="${2%/}" cur ea ta eb tb ma mb pa pb
+    case "$a/" in "$b/"*) return 0 ;; esac
+    case "$b/" in "$a/"*) return 0 ;; esac
+    if [ -e "${b:-/}" ]; then
+        cur="${a:-/}"
+        while :; do
+            [ "$cur" -ef "${b:-/}" ] && return 0
+            [ "$cur" != / ] || break
+            cur="${cur%/*}"
+            [ -n "$cur" ] || cur=/
+        done
+    fi
+    if [ -e "${a:-/}" ]; then
+        cur="${b:-/}"
+        while :; do
+            [ "$cur" -ef "${a:-/}" ] && return 0
+            [ "$cur" != / ] || break
+            cur="${cur%/*}"
+            [ -n "$cur" ] || cur=/
+        done
+    fi
+    existing_ancestor "${a:-/}"
+    ea="$ANCESTOR_DIR"
+    ta="$ANCESTOR_TAIL"
+    existing_ancestor "${b:-/}"
+    eb="$ANCESTOR_DIR"
+    tb="$ANCESTOR_TAIL"
+    if [ "$ea" -ef "$eb" ] && [ -n "$ta" ] && [ -n "$tb" ]; then
+        ta="$(printf '%s' "$ta" | tr '[:upper:]' '[:lower:]')"
+        tb="$(printf '%s' "$tb" | tr '[:upper:]' '[:lower:]')"
+        case "${ta%/}/" in "${tb%/}/"*) return 0 ;; esac
+        case "${tb%/}/" in "${ta%/}/"*) return 0 ;; esac
+    fi
+    ma="$(mount_target "${a:-/}")" || ma=""
+    mb="$(mount_target "${b:-/}")" || mb=""
+    if [ -n "$ma" ] && [ -n "$mb" ] && [ "${ma%%$'\t'*}" == "${mb%%$'\t'*}" ]; then
+        pa="${ma#*$'\t'}"
+        pb="${mb#*$'\t'}"
+        pa="$(printf '%s' "${pa%/}" | tr '[:upper:]' '[:lower:]')"
+        pb="$(printf '%s' "${pb%/}" | tr '[:upper:]' '[:lower:]')"
+        case "$pa/" in "$pb/"*) return 0 ;; esac
+        case "$pb/" in "$pa/"*) return 0 ;; esac
+    fi
+    return 1
+}
+
+# Prints the first active skills dir that resolves to the same dir as, or inside/around, another
+# tool's skills dir (even if that tool is currently skipped) or the repo's ai_tools/skills source
+# tree. Installing there would replace a copy with a self-link, delete another tool's entries (such
+# as Claude Code's synced), or delete repo source files.
 shared_skill_dir() {
-    local agents claude dir
-    [ -d "$AGENTS_SKILLS" ] || return 1
-    agents="$(cd -P "$AGENTS_SKILLS" && pwd -P)" || return 1
+    local active=() protected=() protected_reals=() dir other ra rb i
     while IFS= read -r dir; do
-        [ -d "$dir" ] || continue
-        claude="$(cd -P "$dir" && pwd -P)" || continue
-        case "$agents/" in "$claude/"*) echo "$dir" && return 0 ;; esac
-        case "$claude/" in "$agents/"*) echo "$dir" && return 0 ;; esac
-    done < <(claude_skill_dirs)
+        active+=("$dir")
+    done < <(skill_dirs)
+    protected=("$AGENTS_SKILLS" "$CLAUDE_SKILLS" "$CLAUDE_BACKUP_SKILLS" "$GEMINI_SKILLS" "$DOTFILES_DIR/ai_tools/skills")
+    for ((i = 0; i < ${#protected[@]}; i++)); do
+        protected_reals[i]="$(resolve_skill_path "${protected[i]}")" || protected_reals[i]=""
+    done
+    for dir in "${active[@]}"; do
+        ra="$(resolve_skill_path "$dir")" || continue
+        for ((i = 0; i < ${#protected[@]}; i++)); do
+            other="${protected[i]}"
+            rb="${protected_reals[i]}"
+            [ "$dir" != "$other" ] && [ -n "$rb" ] || continue
+            if paths_overlap "$ra" "$rb"; then
+                printf '%s and %s\n' "$(shown_dir "$dir")" "$(shown_dir "$other")"
+                return 0
+            fi
+        done
+    done
     return 1
 }
 
@@ -136,7 +313,7 @@ extra_skill_entries() {
         [ -d "$dir" ] || continue
         while IFS= read -r entry; do
             case "$entry" in '' | .*) continue ;; esac
-            if [ "$dir" != "$AGENTS_SKILLS" ] && [ "$entry" == synced ]; then
+            if { [ "$dir" == "$CLAUDE_SKILLS" ] || [ "$dir" == "$CLAUDE_BACKUP_SKILLS" ]; } && [ "$entry" == synced ]; then
                 continue
             fi
             case " ${SKILL_NAMES[*]-} " in
@@ -162,14 +339,15 @@ install_skills() {
         return 1
     fi
     if shared="$(shared_skill_dir)"; then
-        echo "  ~/.agents/skills and $(shown "$shared") are one dir, or one is inside the other, through a symlink, so left them alone. Make them separate dirs." >&2
+        echo "  $shared are one dir, or one is inside the other, through a symlink, so left them alone. Make them separate dirs." >&2
         return 1
     fi
     if linked="$(linked_skill_dir)"; then
         echo "  $(shown "$linked") is a symlink, so left the skills dirs alone, since the step removes what it didn't install there. Make it a real dir." >&2
         return 1
     fi
-    claude_skills_on || echo "  CLAUDE_CONFIG_DIR is $CLAUDE_CONFIG_DIR, but setup assumes ~/.claude or ~/.claude-backup, so the skills are for Codex only."
+    claude_skills_on || echo "  CLAUDE_CONFIG_DIR is $CLAUDE_CONFIG_DIR, but setup assumes ~/.claude or ~/.claude-backup, so left Claude Code's skills alone."
+    gemini_skills_on || echo "  GEMINI_HOME is $GEMINI_HOME, but setup assumes ~/.gemini, so left Antigravity's skills alone."
     while IFS= read -r dir; do
         mkdir -p "$dir" || return 1
     done < <(skill_dirs)
@@ -194,7 +372,7 @@ install_skills() {
                 continue
             fi
             echo "  Linked $(shown "$dir/$name") to the $name skill"
-        done < <(claude_skill_dirs)
+        done < <(linked_skill_dirs)
     done
     while IFS= read -r path; do
         [ -n "$path" ] || continue
@@ -214,6 +392,7 @@ install_skills() {
 status_skills() {
     local i name problem path dir problems=false
     claude_skills_on || status_item skipped "Skills for Claude Code: CLAUDE_CONFIG_DIR is $CLAUDE_CONFIG_DIR, but setup assumes ~/.claude or ~/.claude-backup"
+    gemini_skills_on || status_item skipped "Skills for Antigravity: GEMINI_HOME is $GEMINI_HOME, but setup assumes ~/.gemini"
     for i in ${SKILL_NAMES[@]+"${!SKILL_NAMES[@]}"}; do
         name="${SKILL_NAMES[i]}"
         problem=""
@@ -227,7 +406,7 @@ status_skills() {
                     problem="not linked from $(shown "$dir")"
                     break
                 fi
-            done < <(claude_skill_dirs)
+            done < <(linked_skill_dirs)
         fi
         if [ -n "$problem" ]; then
             status_item missing "$name skill, $problem"
@@ -249,7 +428,7 @@ status() {
     if [ ${#SKILL_NAMES[@]} -eq 0 ]; then
         status_item missing "Skills in ai_tools/skills: found none, so the step leaves the skills dirs alone"
     elif shared="$(shared_skill_dir)"; then
-        status_item missing "Skills dirs: ~/.agents/skills and $(shown "$shared") are one dir, or one is inside the other, through a symlink; make them separate dirs"
+        status_item missing "Skills dirs: $shared are one dir, or one is inside the other, through a symlink; make them separate dirs"
     elif linked="$(linked_skill_dir)"; then
         status_item missing "Skills dirs: $(shown "$linked") is a symlink, and the step removes what it didn't install there; make it a real dir"
     else

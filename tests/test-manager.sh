@@ -208,6 +208,16 @@ echo data > "$SANDBOX/inputs/fixture"
 record badge task 'Show total'
 record delayed task 'Add notifications'
 group='{"target":"main","base":"v1","suite":"inbox"}'
+assert_exit 1 journal E 60 stale-group late batch main
+assert_contains "$RUN_OUTPUT" "Stale sequence"
+assert_exit 1 journal D "$seq" wrong-owner late batch main
+assert_contains "$RUN_OUTPUT" "Not the active manager"
+reject badge group '{'
+assert_contains "$RUN_OUTPUT" "Expected a group"
+reject unknown complete impl
+assert_contains "$RUN_OUTPUT" "Expected an open task"
+reject absent withdraw badge
+assert_contains "$RUN_OUTPUT" "Expected a compute job"
 record badge group '{"target":"main","base":"v1","suite":"inbox","needs":["count"]}'
 record count group "$group"
 reject count group '{"target":"main","base":"v1","suite":"inbox","needs":["badge"]}'
@@ -220,6 +230,10 @@ for id in badge count; do
     if [ "$id" = badge ]; then reject early batch main; fi
 done
 reject count complete impl-count
+record other task 'Check another change'
+record standalone batch check other
+assert_eq '{}' "$(journal | jq -c .ready)" "untargeted batch reserves all targets"
+record standalone stop deferred
 record build compute "$key" count
 record build claim run 2
 record build started host
@@ -228,8 +242,10 @@ assert_eq 'build 3 3' "$(jq -r '"\(.compute_job) \(.active.build) \(.computes[].
 reject join claim duplicate
 record build withdraw delayed
 record build stop failed
+record build cleaned released
 reject failed batch main
 record retry-build compute "$key" badge
+assert_eq failed "$(journal | jq -r '.events[] | select(.job == "build" and .action == "stop") | .detail')" "prior compute failure"
 record retry-build claim run
 record retry-build started host
 artifact="$(journal publish "$SANDBOX/inputs/source")"
@@ -268,6 +284,20 @@ assert_exit 1 journal verify "$artifact"
 reject stale-result count complete integrate
 record retry-build invalidate changed
 reject missing-check count complete integrate
+record rebuild compute "$key" count
+record rebuild claim run
+record rebuild started host
+assert_eq "$artifact" "$(journal publish "$SANDBOX/inputs/source")" "repair deterministic output"
+record rebuild "done" "$artifact"
+# The shard used the same file. Its old acceptance must not survive replacement.
+reject stale-shard count complete integrate
+record simulation invalidate changed
+record rerun compute "$shard" count
+record rerun claim run
+record rerun started host
+assert_eq "$artifact" "$(journal publish "$SANDBOX/inputs/source")" "reuse repaired artifact"
+record rerun "done" "$artifact"
+record count complete integrate
 printf '{' >> "$log"
 assert_exit 1 journal E "$seq" rewrite test note repair
 mv "$log" "$log.broken"

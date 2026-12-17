@@ -32,9 +32,12 @@ assert_exit 2 "$HEAVY" --cpus 9 -- touch "$marks/too-big"
 assert_exit 0 "$HEAVY" --mem 60G -- "$HEAVY" --mem 60G -- echo nested
 assert_eq "nested" "$RUN_OUTPUT" "heavy inside a heavy job"
 # shellcheck disable=SC2016 # expanded by the nested job
-assert_exit 0 env OMP_NUM_THREADS=1 "$HEAVY" --cpus 4 -- "$HEAVY" --cpus 2 -- "$HEAVY" --cpus 8 -- \
+assert_exit 0 env OMP_NUM_THREADS=1 "$HEAVY" --cpus 4 -- "$HEAVY" --cpus 2 -- env CARGO_BUILD_JOBS=8 "$HEAVY" --cpus 8 -- \
     sh -c 'echo "$HEAVY_CPUS $OMP_NUM_THREADS $CARGO_BUILD_JOBS"'
 assert_eq "2 1 2" "$RUN_OUTPUT" "nested worker counts"
+assert_exit 2 "$HEAVY" -- "$HEAVY" --mem bogus --fits
+assert_exit 2 "$HEAVY" -- "$HEAVY" --cpus 9 --fits
+assert_exit 2 "$HEAVY" -- "$HEAVY" --mem 61G -- true
 
 # With no scope, a job over its memory is killed with what it started, and one under it isn't.
 # The memory is in a child, which the job outlives unless heavy kills both.
@@ -42,7 +45,8 @@ use_memory="perl -e '\$x = \"a\" x (100 << 20); sleep 2'; touch '$marks/went-on'
 assert_exit 137 env HEAVY_WATCH=0.2 "$HEAVY" --mem 50M -- sh -c "$use_memory"
 assert_contains "$RUN_OUTPUT" "killed this job for memory"
 [ ! -e "$marks/went-on" ] || fail "a job over its memory went on"
-assert_exit 0 env HEAVY_WATCH=0.2 "$HEAVY" --mem 1G -- sh -c "$use_memory"
+assert_exit 0 env HEAVY_WATCH=0.2 "$HEAVY" --mem 1G --metrics "$marks/sample" -- sh -c "$use_memory"
+jq -e '.source == "sampled" and .peak_bytes > 0' "$marks/sample" > /dev/null || fail "missing sampled peak"
 
 # Jobs start in the order they asked: the third fits beside the first, but waits behind the second
 waiting() {

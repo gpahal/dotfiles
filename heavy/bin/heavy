@@ -22,7 +22,7 @@ set -euo pipefail
 # and on macOS, heavy instead adds up the job's memory every WATCH seconds and kills a job that's
 # over. A job can pass its reservation between two looks, and one whose processes ps can't list
 # isn't watched.
-# heavy inside a heavy job runs the command as it is: the outer job holds the reservation.
+# Nested jobs share the outer reservation and can reduce their worker counts.
 #
 # A job is a directory in $HEAVY_DIR/queue, moved to run/ when it starts, named by a number one
 # above every job's there, which mkdir makes unique. So names sort in arrival order, and with no
@@ -73,20 +73,17 @@ human() {
 
 # parse_size <size>: prints bytes; K, M and G are powers of 1024
 parse_size() {
-    local n unit
-    n="$(printf '%s' "$1" | sed -E 's/^([0-9]+)[[:space:]]*([KkMmGg]?)([Ii]?[Bb])?$/\1 \2/')"
-    case "$n" in
-        [0-9]*' '*) ;;
-        *) return 1 ;;
+    local n scale pattern='^([0-9]+)[[:blank:]]*([KkMmGg]?)([Ii]?[Bb])?$'
+    [[ "$1" =~ $pattern ]] || return 1
+    n="${BASH_REMATCH[1]}"
+    case "${BASH_REMATCH[2]}" in
+        [Kk]) scale=1024 ;;
+        [Mm]) scale=1048576 ;;
+        [Gg]) scale="$GIB" ;;
+        *) scale=1 ;;
     esac
-    unit="${n#* }"
-    n="${n%% *}"
-    case "$unit" in
-        [Kk]) echo $((n * 1024)) ;;
-        [Mm]) echo $((n * 1048576)) ;;
-        [Gg]) echo $((n * GIB)) ;;
-        *) echo "$n" ;;
-    esac
+    [ "$n" -le "$((9223372036854775807 / scale))" ] 2>/dev/null || return 1
+    echo $((10#$n * scale))
 }
 
 total_mem() {
@@ -316,7 +313,7 @@ watch_mem() {
         used="${3:-0}"
         if [ -n "$metrics" ] && [ "$used" -gt "$peak" ]; then
             peak="$used"
-            echo "$peak" > "$DIR/run/$1/peak" || :
+            echo "$peak" > "$DIR/run/$1/peak.tmp" && mv "$DIR/run/$1/peak.tmp" "$DIR/run/$1/peak" || :
         fi
         [ "$used" -gt "$2" ] || continue
         echo "$used" > "$DIR/run/$1/over"
@@ -350,7 +347,7 @@ write_metrics() {
 # true. Runs the command as a child, to drop the job and say why the kernel killed it after.
 run_job() {
     local name="$1" mem="$2" cpus="$3" capped="$4" status=0 cgroup kills=0 over=""
-    local queued="$5" metrics="$6"
+    local queued="$5" metrics="$6" watch_pid=""
     shift 6
     SECONDS=0
     trap 'rm -rf "$DIR/run/$name" "$DIR/beat/$name"' EXIT
@@ -362,8 +359,13 @@ run_job() {
     # No inherited output: a caller reading the job's would wait on it
     if ! "$capped"; then
         watch_mem "$name" "$mem" < /dev/null > /dev/null 2>&1 &
+        watch_pid=$!
     fi
     "$@" || status=$?
+    if [ -n "$watch_pid" ]; then
+        kill "$watch_pid" 2>/dev/null || :
+        wait "$watch_pid" 2>/dev/null || :
+    fi
     if "$capped"; then
         cgroup="$(own_cgroup)"
         kills="$(awk '$1 == "oom_kill" { print $2 }' "$cgroup/memory.events" 2>/dev/null)" || kills=0
@@ -391,10 +393,11 @@ mem="" cpus="" metrics="" fits=false
 while [ $# -gt 0 ]; do
     case "$1" in
         --mem | --cpus)
-            [ $# -ge 2 ] || die "$1 needs a value"
+            [ $# -ge 2 ] && [ -n "$2" ] || die "$1 needs a value"
             if [ "$1" == --mem ]; then mem="$2"; else cpus="$2"; fi
             shift 2
             ;;
+        --mem= | --cpus=) die "${1%=} needs a value" ;;
         --mem=*) mem="${1#*=}"; shift ;;
         --cpus=*) cpus="${1#*=}"; shift ;;
         --metrics) [ $# -ge 2 ] && [ -n "$2" ] || usage; metrics="$2"; shift 2 ;;
@@ -420,16 +423,6 @@ if [ "${1:-}" == status ] && [ $# -eq 1 ]; then
 fi
 
 case "$cpus" in *[!0-9]* | 0*) die "--cpus takes a positive whole number" ;; esac
-# Nested commands share the reservation but can reduce their own fanout.
-if [ -n "${HEAVY_JOB:-}" ]; then
-    "$fits" && exit 0
-    [ -z "$metrics" ] || die "request metrics on the outer job"
-    if [ -n "$cpus" ] && [ "$cpus" -lt "$HEAVY_CPUS" ]; then
-        export HEAVY_CPUS="$cpus"
-        export_hints "$cpus"
-    fi
-    exec "$@"
-fi
 if [ -n "$metrics" ]; then
     [ ! -e "$metrics" ] && [ ! -L "$metrics" ] || die "metrics file already exists"
     case "$metrics" in /*) ;; *) metrics="$PWD/$metrics" ;; esac
@@ -440,14 +433,25 @@ if [ -n "$mem" ]; then
 else
     mem=$((BUDGET / 4))
 fi
+[ "$mem" -gt 0 ] || die "--mem must be more than 0"
+[ "$mem" -le "$BUDGET" ] ||
+    die "--mem $(human "$mem") is more than the whole heavy budget, $(human "$BUDGET"), so the job could never start"
+[ -z "$cpus" ] || [ "$cpus" -le "$TOTAL_CPUS" ] || die "--cpus $cpus is more than this machine's $TOTAL_CPUS CPUs"
+
+# Validate even nested probes. The outer job already holds the reservation.
+if [ -n "${HEAVY_JOB:-}" ]; then
+    "$fits" && exit 0
+    [ -z "$metrics" ] || die "request metrics on the outer job"
+    if [ -n "$cpus" ] && [ "$cpus" -lt "$HEAVY_CPUS" ]; then
+        export HEAVY_CPUS="$cpus"
+    fi
+    export_hints "$HEAVY_CPUS"
+    exec "$@"
+fi
 if [ -z "$cpus" ]; then
     cpus=$((TOTAL_CPUS / 4))
     [ "$cpus" -ge 1 ] || cpus=1
 fi
-[ "$mem" -gt 0 ] || die "--mem must be more than 0"
-[ "$mem" -le "$BUDGET" ] ||
-    die "--mem $(human "$mem") is more than the whole heavy budget, $(human "$BUDGET"), so the job could never start"
-[ "$cpus" -le "$TOTAL_CPUS" ] || die "--cpus $cpus is more than this machine's $TOTAL_CPUS CPUs"
 
 # Another user's directory or link at our name in /tmp could feed us jobs or take our files
 mkdir -m 700 "$DIR" 2>/dev/null || true

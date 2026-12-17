@@ -129,6 +129,8 @@ def checks_passed(state, task):
 def ready_batches(state):
     """Pick one compatible group per idle target, in dependency order."""
     busy = {target for job, target in state["targets"].items() if pending(state, job)}
+    if "-" in busy:
+        return {}
     groups = {}
     for name, task in state["tasks"].items():
         group = task.get("group")
@@ -158,11 +160,16 @@ def ready_batches(state):
 
 def register_group(state, name, task, detail):
     require("batch" not in task or not pending(state, task["batch"]), "Reconcile active batch first")
-    spec = json.loads(detail)
-    group = [spec[k] for k in ("target", "base", "suite")]
+    try:
+        spec = json.loads(detail)
+    except ValueError:
+        raise SystemExit("Expected a group as a JSON object")
+    require(isinstance(spec, dict), "Expected a group as a JSON object")
+    group = [spec.get(k) for k in ("target", "base", "suite")]
     needs = spec.get("needs", [])
     require(all(isinstance(v, str) and v.strip() for v in group), "Expected target, base and suite")
-    require(isinstance(needs, list) and all(k in state["tasks"] for k in needs), "Unknown dependency")
+    require(isinstance(needs, list) and all(isinstance(k, str) and k in state["tasks"] for k in needs),
+            "Unknown dependency")
     todo, seen = list(needs), set()
     while todo:
         dep = todo.pop()
@@ -199,12 +206,13 @@ def compute(state, event):
                 checks.append(detail)
         return
 
+    require(job in state["keys"], "Expected a compute job")
     key = state["keys"][job]
     check = state["computes"][key]
     require(check["job"] == job, "Superseded computation")
     if action == "withdraw":
-        task = state["tasks"][detail]
-        require("closed" not in task and key in task.get("checks", []), "Expected an open consumer")
+        task = state["tasks"].get(detail)
+        require(task and "closed" not in task and key in task.get("checks", []), "Expected an open consumer")
         task["checks"].remove(key)
         if key in task.get("stale", []):
             task["stale"].remove(key)
@@ -295,9 +303,13 @@ def update_job(state, event):
     state["jobs"][job] = target
 
 
-def apply(state, event, owners):
+def apply(state, event, owners, root=None):
     owner, job, action = event["owner"], event["job"], event["action"]
     require(event["seq"] == state["seq"] + 1, "Stale sequence. Read the journal again.")
+    if action not in ("start", "takeover"):
+        require(owner == state["owner"], "Not the active manager")
+        if root is not None:
+            prepare(state, event, root)
     if action in ("start", "takeover"):
         require(owner not in owners, "Owner ID already used. Choose a fresh ID.")
         owners.add(owner)
@@ -311,7 +323,6 @@ def apply(state, event, owners):
         require(not state["owner"] and job == "-", "Another manager is active")
         state["owner"] = owner
     else:
-        require(owner == state["owner"], "Not the active manager")
         if action == "off":
             require(job == "-", "Release the manager with job -")
             state["owner"] = None
@@ -363,7 +374,7 @@ def show(state, everything=False):
         closed = {key for key, task in state["tasks"].items() if "closed" in task}
         state["tasks"] = {key: task for key, task in state["tasks"].items() if key not in closed}
         linked = {job for task in state["tasks"].values() for job in task["jobs"]}
-        linked.update(check["job"] for check in state["computes"].values() if check["consumers"])
+        linked.update(job for job, key in state["keys"].items() if state["computes"][key]["consumers"])
         cleaned = {job for job, status in state["jobs"].items() if status == "cleaned"}
         state["jobs"] = {job: status for job, status in state["jobs"].items() if job not in cleaned}
         state["cleaned"] = len(cleaned)
@@ -394,6 +405,7 @@ def prepare(state, event, root):
     elif action in ("queue", "batch", "compute"):
         require(tasks, "Expected a task ID")
         if action == "batch":
+            require(all(t in state["tasks"] for t in tasks), "Unknown batch task")
             require(not any(state["tasks"][t].get("group") for t in tasks), "Select grouped tasks by target")
     if action == "claim":
         require(job in state["jobs"], "Queue a linked job before claiming it")
@@ -410,7 +422,10 @@ def prepare(state, event, root):
                             and (name == target or "-" in (name, target))
                             for other, name in state["targets"].items()), "Target already integrating")
     if action == "done" and job in state["keys"]:
-        event["stamp"] = artifacts.stamp(artifacts.location(root, detail))
+        try:
+            event["stamp"] = artifacts.stamp(artifacts.location(root, detail))
+        except FileNotFoundError:
+            raise SystemExit("Publish the artifact before accepting it")
 
     # Don't hash large artifacts under the lock. Workers verify bytes before use. Reject
     # replacement or removal since acceptance, including when reusing a completed check.
@@ -418,6 +433,7 @@ def prepare(state, event, root):
     if action == "compute":
         keys.add(detail)
     if action == "complete":
+        require(job in state["tasks"], "Expected an open task")
         keys.update(state["tasks"][job].get("checks", []))
     if action in ("claim", "done") and job in state["targets"]:
         for task in state["links"][job]:
@@ -458,7 +474,11 @@ def main(args):
         if args:
             owner, seq, key, job, action, detail, *tasks = args
             require(all(a.strip() for a in args), "Empty field")
-            event = dict(owner=owner, seq=int(seq) + 1, id=key, job=job, action=action, detail=detail)
+            try:
+                next_seq = int(seq) + 1
+            except ValueError:
+                raise SystemExit("Expected a journal sequence number")
+            event = dict(owner=owner, seq=next_seq, id=key, job=job, action=action, detail=detail)
             if action == "claim" and tasks:
                 event["grant"] = int(tasks.pop())
             if tasks:
@@ -469,9 +489,8 @@ def main(args):
                         all(seen[key][k] == v for k, v in event.items()), "Event ID collision")
                 state["result"] = "duplicate"
             else:
-                prepare(state, event, root)
                 event["conversation"] = [i for i in (client_id(), thread_id()) if i]
-                apply(state, event, owners)
+                apply(state, event, owners, root)
                 event["time"] = datetime.datetime.now(datetime.timezone.utc).isoformat()
                 stream.write((json.dumps(event) + "\n").encode())
                 stream.flush()

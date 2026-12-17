@@ -1,5 +1,6 @@
 """Hash explicitly staged inputs and share immutable, content-addressed files between workers."""
 
+import fcntl
 import hashlib
 import json
 import os
@@ -73,10 +74,13 @@ def location(root, digest):
     return directory(root) / digest
 
 
+def private_file(info):
+    return stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and stat.S_IMODE(info.st_mode) == 0o400
+
+
 def stamp(path):
     info = path.lstat()
-    require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and not info.st_mode & 0o277,
-            "Expected a private read-only artifact")
+    require(private_file(info), "Expected a private read-only artifact")
     return [info.st_dev, info.st_ino, info.st_ctime_ns, info.st_size]
 
 
@@ -95,10 +99,20 @@ def publish(root, source):
             tmp.flush()
             os.fchmod(tmp.fileno(), 0o400)
             os.fsync(tmp.fileno())
+            target = store / digest
+            # Serialize only publishers of this digest. Keep a valid inode so existing
+            # acceptances stay valid, but atomically repair a corrupt or missing file.
+            lock = os.open(store / (digest + ".lock"), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
             try:
-                os.link(tmp.name, store / digest)
-            except FileExistsError:
-                verify(root, digest)
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                try:
+                    info = target.lstat()
+                except FileNotFoundError:
+                    info = None
+                if info is None or not private_file(info) or file_hash(target) != digest:
+                    os.replace(tmp.name, target)
+            finally:
+                os.close(lock)
         finally:
-            os.unlink(tmp.name)
+            Path(tmp.name).unlink(missing_ok=True)
     return digest

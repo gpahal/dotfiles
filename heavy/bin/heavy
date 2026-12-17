@@ -4,12 +4,15 @@ set -euo pipefail
 # heavy: run a heavy command when it fits in this machine's heavy budget.
 # The usage below is printed by usage().
 #
-#   heavy [--mem <size>] [--cpus <n>] [--] <command> [arg...]
+#   heavy [--mem <size>] [--cpus <n>] [--metrics <file>] [--] <command> [arg...]
 #                    wait in line, then run the command and exit with its status
 #   heavy status     list the jobs running and waiting, and show the memory and disk left
+#   heavy [--mem <size>] [--cpus <n>] --fits
+#                    exit 0 if it could start now, 1 if it would wait, 2 on invalid input
 #
 #   --mem <size>     memory to reserve, such as 24G or 512M (default: a quarter of the budget)
 #   --cpus <n>       CPUs to reserve (default: a quarter of the machine's)
+#   --metrics <file> write timing, peak bytes, reservation and exit status to a new JSON file
 #
 # The budget is HEAVY_BUDGET_PERCENT of RAM, less what Docker's containers use, and every CPU. Jobs
 # start in the order they asked. A job is pinned to its CPUs where taskset exists, so nproc and the
@@ -265,13 +268,18 @@ show_status() {
     "$printed" || echo "No jobs."
 }
 
-# The worker counts tools read, for where nothing pins the job, left alone when already set
+# Honor smaller worker counts and tool-specific values such as OpenMP lists.
 export_hints() {
-    local var
+    local var value
     for var in CARGO_BUILD_JOBS OMP_NUM_THREADS OPENBLAS_NUM_THREADS MKL_NUM_THREADS NUMEXPR_NUM_THREADS \
         RAYON_NUM_THREADS GOMAXPROCS PYTEST_XDIST_AUTO_NUM_WORKERS CMAKE_BUILD_PARALLEL_LEVEL \
         CTEST_PARALLEL_LEVEL; do
-        [ -n "${!var:-}" ] || export "$var=$1"
+        value="${!var:-}"
+        case "$value" in
+            '') export "$var=$1" ;;
+            *[!0-9]*) ;;
+            *) if [ "$value" -gt "$1" ] || [ "$value" -eq 0 ]; then export "$var=$1"; fi ;;
+        esac
     done
 }
 
@@ -286,7 +294,7 @@ own_cgroup() {
 # watch_mem <name> <mem>: kills the job, every process under this one, once they use more than its
 # reservation, and leaves what they used in run/<name>/over. Memory they share counts for each.
 watch_mem() {
-    local self used
+    local self used peak=0
     self="$(exec sh -c 'echo "$PPID"')"
     while sleep "$WATCH" && kill -0 $$ 2>/dev/null; do
         # shellcheck disable=SC2046 # the total, then a PID per word
@@ -306,6 +314,10 @@ watch_mem() {
                 printf "%.0f%s\n", sum * 1024, pids
             }')
         used="${3:-0}"
+        if [ -n "$metrics" ] && [ "$used" -gt "$peak" ]; then
+            peak="$used"
+            echo "$peak" > "$DIR/run/$1/peak" || :
+        fi
         [ "$used" -gt "$2" ] || continue
         echo "$used" > "$DIR/run/$1/over"
         shift 3
@@ -314,11 +326,33 @@ watch_mem() {
     done
 }
 
+# Keep metrics out of command output. Link the complete file into place without overwriting.
+write_metrics() {
+    local peak source=sampled tmp
+    if "$capped"; then
+        source=cgroup
+        peak="$(cat "$cgroup/memory.peak" 2>/dev/null)" || peak=""
+    else
+        peak="$(cat "$DIR/run/$name/peak" 2>/dev/null)" || peak=""
+    fi
+    case "$peak" in '' | 0* | *[!0-9]*) peak=null ;; esac
+    tmp="$(mktemp "$metrics.XXXXXX")" || return 1
+    if ! printf '{"wait_s":%s,"run_s":%s,"cpus":%s,"mem_bytes":%s,"peak_bytes":%s,"source":"%s","exit":%s}\n' \
+        "$queued" "$SECONDS" "$cpus" "$mem" "$peak" "$source" "$status" > "$tmp" ||
+        [ -d "$metrics" ] || ! ln "$tmp" "$metrics"; then
+        rm -f "$tmp"
+        return 1
+    fi
+    rm -f "$tmp"
+}
+
 # run_job <name> <mem> <cpus> <capped> <command...>: the admitted job, in its scope when capped is
 # true. Runs the command as a child, to drop the job and say why the kernel killed it after.
 run_job() {
     local name="$1" mem="$2" cpus="$3" capped="$4" status=0 cgroup kills=0 over=""
-    shift 4
+    local queued="$5" metrics="$6"
+    shift 6
+    SECONDS=0
     trap 'rm -rf "$DIR/run/$name" "$DIR/beat/$name"' EXIT
     trap 'exit 129' HUP
     trap 'exit 130' INT
@@ -340,6 +374,9 @@ run_job() {
     elif [ "$status" -eq 137 ]; then
         say "the job was killed, which is what running out of memory looks like. systemd wasn't reachable, so only the caller's own limits capped it."
     fi
+    if [ -n "$metrics" ]; then
+        write_metrics || say "could not save metrics"
+    fi
     exit "$status"
 }
 
@@ -350,7 +387,7 @@ if [ "${1:-}" == __run ]; then
     run_job "$@"
 fi
 
-mem="" cpus=""
+mem="" cpus="" metrics="" fits=false
 while [ $# -gt 0 ]; do
     case "$1" in
         --mem | --cpus)
@@ -360,33 +397,50 @@ while [ $# -gt 0 ]; do
             ;;
         --mem=*) mem="${1#*=}"; shift ;;
         --cpus=*) cpus="${1#*=}"; shift ;;
+        --metrics) [ $# -ge 2 ] && [ -n "$2" ] || usage; metrics="$2"; shift 2 ;;
+        --fits) fits=true; shift ;;
         -h | --help) usage ;;
         --) shift; break ;;
         -*) die "unknown option $1; heavy --help lists them" ;;
         *) break ;;
     esac
 done
-[ $# -gt 0 ] || usage
+if "$fits"; then
+    [ $# -eq 0 ] && [ -z "$metrics" ] || usage
+else
+    [ $# -gt 0 ] || usage
+fi
 
 TOTAL_CPUS="$(total_cpus)"
 BUDGET=$(($(total_mem) * HEAVY_BUDGET_PERCENT / 100))
 
-if [ "$1" == status ] && [ $# -eq 1 ]; then
+if [ "${1:-}" == status ] && [ $# -eq 1 ]; then
     show_status
     exit 0
 fi
 
-# The outer job holds the reservation, and a second one would wait on it forever
-[ -z "${HEAVY_JOB:-}" ] || exec "$@"
+case "$cpus" in *[!0-9]* | 0*) die "--cpus takes a positive whole number" ;; esac
+# Nested commands share the reservation but can reduce their own fanout.
+if [ -n "${HEAVY_JOB:-}" ]; then
+    "$fits" && exit 0
+    [ -z "$metrics" ] || die "request metrics on the outer job"
+    if [ -n "$cpus" ] && [ "$cpus" -lt "$HEAVY_CPUS" ]; then
+        export HEAVY_CPUS="$cpus"
+        export_hints "$cpus"
+    fi
+    exec "$@"
+fi
+if [ -n "$metrics" ]; then
+    [ ! -e "$metrics" ] && [ ! -L "$metrics" ] || die "metrics file already exists"
+    case "$metrics" in /*) ;; *) metrics="$PWD/$metrics" ;; esac
+fi
 
 if [ -n "$mem" ]; then
     mem="$(parse_size "$mem")" || die "--mem takes a whole number with K, M or G, such as 24G"
 else
     mem=$((BUDGET / 4))
 fi
-if [ -n "$cpus" ]; then
-    case "$cpus" in '' | *[!0-9]* | 0) die "--cpus takes a whole number of CPUs" ;; esac
-else
+if [ -z "$cpus" ]; then
     cpus=$((TOTAL_CPUS / 4))
     [ "$cpus" -ge 1 ] || cpus=1
 fi
@@ -399,6 +453,16 @@ fi
 mkdir -m 700 "$DIR" 2>/dev/null || true
 { [ -d "$DIR" ] && [ ! -L "$DIR" ] && [ -O "$DIR" ]; } || die "$DIR isn't a directory of yours"
 mkdir -p "$DIR/queue" "$DIR/run" "$DIR/beat"
+
+# Advisory only. Actual admission still goes through the FIFO queue.
+if "$fits"; then
+    reap
+    queue_head
+    [ -z "$QUEUE_HEAD" ] || exit 1
+    running
+    [ $((RUN_MEM + mem + $(docker_mem))) -le "$BUDGET" ] && free_cpus "$cpus" > /dev/null
+    exit $?
+fi
 
 CMD="$(printf '%s ' "$@" | tr '\n' ' ' | cut -c 1-120)"
 NAME=""
@@ -456,6 +520,7 @@ done
 
 echo "cpulist=$cpulist" >> "$DIR/queue/$NAME/job"
 mv "$DIR/queue/$NAME" "$DIR/run/$NAME"
+queued="$SECONDS"
 trap - EXIT
 
 # Unpinned where the CPUs aren't all this process's to use, as under a cpuset
@@ -471,8 +536,8 @@ if command -v systemd-run > /dev/null 2>&1; then
         -p OOMPolicy=continue)
     if "${scope[@]}" -- true 2> /dev/null; then
         capped=true
-        exec "${scope[@]}" -- ${pin[@]+"${pin[@]}"} "$SELF" __run "$NAME" "$mem" "$cpus" true "$@"
+        exec "${scope[@]}" -- ${pin[@]+"${pin[@]}"} "$SELF" __run "$NAME" "$mem" "$cpus" true "$queued" "$metrics" "$@"
     fi
     say "systemd can't be reached from here, as in a sandbox, so this job's memory counts against your session's cap, not the heavy budget. If it needs more, rerun it outside the sandbox."
 fi
-exec ${pin[@]+"${pin[@]}"} "$SELF" __run "$NAME" "$mem" "$cpus" "$capped" "$@"
+exec ${pin[@]+"${pin[@]}"} "$SELF" __run "$NAME" "$mem" "$cpus" "$capped" "$queued" "$metrics" "$@"

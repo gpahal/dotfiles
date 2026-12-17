@@ -186,9 +186,90 @@ assert_exit 0 journal E 58 w filter complete final
 assert_exit 0 journal E 59 x count decision 'Also exclude muted reviews'
 assert_exit 1 journal E 60 outdated count complete final
 assert_eq '["count"]' "$(journal | jq -c '.tasks | keys')" "only the amended task stays open"
+# One shared check gates two results without replacing either. Its evidence lives outside
+# the worker worktree. Correcting an input, retrying or withdrawing affects only its consumers.
+seq=60
+record() {
+    assert_exit 0 journal E "$seq" "record-$seq" "$@"
+    seq=$((seq + 1))
+}
+reject() {
+    assert_exit 1 journal E "$seq" "reject-$seq" "$@"
+}
+mkdir "$SANDBOX/inputs"
+echo code > "$SANDBOX/inputs/source"
+spec='{"deterministic":true,"argv":["make","test"],"toolchain":"cc1","platform":"ubuntu","dependencies":"lock","settings":{}}'
+key="$(journal key "$SANDBOX/inputs" "$spec")"
+chmod +x "$SANDBOX/inputs/source"
+[ "$key" != "$(journal key "$SANDBOX/inputs" "$spec")" ] || fail "mode missing from key"
+chmod -x "$SANDBOX/inputs/source"
+echo data > "$SANDBOX/inputs/fixture"
+[ "$key" != "$(journal key "$SANDBOX/inputs" "$spec")" ] || fail "new input missing from key"
+record badge task 'Show total'
+record delayed task 'Add notifications'
+group='{"target":"main","base":"v1","suite":"inbox"}'
+record badge group '{"target":"main","base":"v1","suite":"inbox","needs":["count"]}'
+record count group "$group"
+reject count group '{"target":"main","base":"v1","suite":"inbox","needs":["badge"]}'
+record delayed group "$group"
+for id in badge count; do
+    record "impl-$id" queue work "$id"
+    record "impl-$id" claim run
+    record "impl-$id" started worker
+    record "impl-$id" "done" patch
+    if [ "$id" = badge ]; then reject early batch main; fi
+done
+reject count complete impl-count
+record build compute "$key" count
+record build claim run 2
+record build started host
+record join compute "$key" badge delayed
+assert_eq 'build 3 3' "$(jq -r '"\(.compute_job) \(.active.build) \(.computes[].consumers | length)"' <<< "$RUN_OUTPUT")" "compute sharing"
+reject join claim duplicate
+record build withdraw delayed
+record build stop failed
+reject failed batch main
+record retry-build compute "$key" badge
+record retry-build claim run
+record retry-build started host
+artifact="$(journal publish "$SANDBOX/inputs/source")"
+record retry-build "done" "$artifact"
+record retry-build cleaned released
+assert_eq 'count badge' "$(journal | jq -r '.ready.main.tasks | join(" ")')" "ready tasks in dependency order"
+assert_eq 'impl-count' "$(journal | jq -r '.tasks.count.result')" "preserved implementation"
+record reuse compute "$key" delayed
+assert_eq retry-build "$(jq -r .compute_job <<< "$RUN_OUTPUT")" "reuse after cleanup"
 cd "$repo"
+path="$(journal verify "$artifact")"
+cmp "$path" "$SANDBOX/inputs/source"
+record integrate batch main
+record integrate claim run
+record integrate started host
+shard="$(journal key "$SANDBOX/inputs" "$spec")"
+record simulation compute "$shard" badge count
+record integrate prepared combined
+assert_eq false "$(journal | jq '.active | has("integrate")')" "prepared batch freed its worker"
+reject unfinished integrate "done" combined
+record simulation claim run
+record simulation started host
+record simulation "done" "$artifact"
+record impl-delayed queue work delayed
+record impl-delayed claim run
+record impl-delayed started host
+record impl-delayed "done" patch
+reject collision batch main
+record integrate "done" combined
+assert_eq delayed "$(journal | jq -r '.ready.main.tasks[]')" "slow task gets a later batch"
+record badge complete integrate
+chmod u+w "$path"
+echo changed > "$path"
+chmod u-w "$path"
+assert_exit 1 journal verify "$artifact"
+reject stale-result count complete integrate
+record retry-build invalidate changed
+reject missing-check count complete integrate
 printf '{' >> "$log"
-assert_exit 1 journal E 60 rewrite test note repair
+assert_exit 1 journal E "$seq" rewrite test note repair
 mv "$log" "$log.broken"
 ln -s "$log.broken" "$log"
 assert_exit 1 journal

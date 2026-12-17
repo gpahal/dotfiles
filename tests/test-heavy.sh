@@ -31,6 +31,10 @@ assert_exit 2 "$HEAVY" --cpus 9 -- touch "$marks/too-big"
 # heavy inside a job runs its command at once, though the outer job holds the whole budget
 assert_exit 0 "$HEAVY" --mem 60G -- "$HEAVY" --mem 60G -- echo nested
 assert_eq "nested" "$RUN_OUTPUT" "heavy inside a heavy job"
+# shellcheck disable=SC2016 # expanded by the nested job
+assert_exit 0 env OMP_NUM_THREADS=1 "$HEAVY" --cpus 4 -- "$HEAVY" --cpus 2 -- "$HEAVY" --cpus 8 -- \
+    sh -c 'echo "$HEAVY_CPUS $OMP_NUM_THREADS $CARGO_BUILD_JOBS"'
+assert_eq "2 1 2" "$RUN_OUTPUT" "nested worker counts"
 
 # With no scope, a job over its memory is killed with what it started, and one under it isn't.
 # The memory is in a child, which the job outlives unless heavy kills both.
@@ -49,8 +53,11 @@ running() {
 }
 "$HEAVY" --mem 40G -- sh -c "touch '$marks/first'; while [ ! -e '$marks/release' ]; do sleep 0.1; done" &
 wait_for test -e "$marks/first" || fail "the first job didn't start"
+assert_exit 0 "$HEAVY" --mem 10G --fits
+assert_exit 1 "$HEAVY" --mem 30G --fits
 "$HEAVY" --mem 30G -- touch "$marks/second" 2> /dev/null &
 wait_for waiting 1 || fail "the second job didn't join the line"
+assert_exit 1 "$HEAVY" --mem 10G --fits
 "$HEAVY" --mem 10G -- touch "$marks/third" 2> /dev/null &
 wait_for waiting 2 || fail "the third job didn't join the line"
 [ ! -e "$marks/second" ] && [ ! -e "$marks/third" ] || fail "a job started with no room, or out of turn"
@@ -107,9 +114,12 @@ stub taskset 'shift 2; exec "$@"'
 mkdir "$SANDBOX/cgroup"
 echo "oom_kill 0" > "$SANDBOX/cgroup/memory.events"
 export HEAVY_CGROUP="$SANDBOX/cgroup"
-assert_exit 0 "$HEAVY" --mem 2G --cpus 3 -- echo capped
+echo 12345 > "$HEAVY_CGROUP/memory.peak"
+assert_exit 0 "$HEAVY" --mem 2G --cpus 3 --metrics "$marks/report" -- echo capped
 assert_eq "capped" "$RUN_OUTPUT" "a capped job's output"
 assert_file_contains "$STUB_LOG" "systemd-run --user --scope --quiet --collect --slice=heavy.slice -p MemoryMax=$((2 * GIB)) -p MemorySwapMax=0 -p OOMPolicy=continue -- taskset -c 0,1,2 $HEAVY __run"
+assert_eq '3 12345 0 false' "$(jq -r '"\(.cpus) \(.peak_bytes) \(.exit) \(tostring | contains("capped"))"' "$marks/report")" "private job metrics"
+assert_exit 2 "$HEAVY" --metrics "$marks/report" -- true
 printf 'low 0\noom 3\noom_kill 2\n' > "$SANDBOX/cgroup/memory.events"
 # shellcheck disable=SC2016 # expanded by the job's shell
 assert_exit 137 "$HEAVY" --mem 2G -- sh -c 'kill -9 $$'

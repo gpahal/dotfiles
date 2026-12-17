@@ -14,13 +14,18 @@ lint:
     set -euo pipefail
     tmp="$(mktemp -d)"
     trap 'kill $(jobs -p) 2> /dev/null || true; rm -rf "$tmp"' EXIT
-    # The docs, skills, and keys checks run while shellcheck does, and print after it
-    bash scripts/check-docs.sh > "$tmp/docs" 2>&1 &
-    docs=$!
-    bash scripts/check-skills.sh > "$tmp/skills" 2>&1 &
-    skills=$!
-    bash scripts/check-claude-keys.sh > /dev/null 2> "$tmp/keys" &
-    keys=$!
+    # Reserve a slot per concurrent check. Never pass zero (unlimited) to xargs.
+    case "${HEAVY_CPUS-4}" in '' | 0* | *[!0-9]*) echo 'HEAVY_CPUS must be a positive integer' >&2; exit 1 ;; esac
+    failed=0
+    checks=()
+    for check in docs skills claude-keys; do
+        if [ "${HEAVY_CPUS-4}" -le 3 ]; then
+            bash "scripts/check-$check.sh" || failed=1
+        else
+            bash "scripts/check-$check.sh" > "$tmp/$check" 2>&1 &
+            checks+=("$!")
+        fi
+    done
     files="$tmp/files"
     bash scripts/list-scripts.sh > "$files"
     # One job per physical core: more is slower
@@ -30,13 +35,18 @@ lint:
         cores="$( (lscpu -p=socket,core | grep -v '^#' | sort -u | wc -l | tr -d ' ') 2> /dev/null || true)"
     fi
     case "$cores" in '' | 0 | *[!0-9]*) cores="$(getconf _NPROCESSORS_ONLN)" ;; esac
+    if [ -n "${HEAVY_CPUS:-}" ]; then
+        slots=$((HEAVY_CPUS - ${#checks[@]}))
+        [ "$cores" -le "$slots" ] || cores="$slots"
+    fi
     xargs -0 -n 8 -P "$cores" shellcheck < "$files"
     bad="$(xargs -0 grep -nE '\b(mapfile|readarray|coproc)\b|\b(declare|local|typeset) +-[a-zA-Z]*[Ang]|\[\[ -v |(\btest|\[) +-v |\$\{[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?(\^|,)|\$\{[A-Za-z_][A-Za-z0-9_]*\[-[0-9]|\$\{[A-Za-z_][A-Za-z0-9_]*(\[[^]]*\])?@[QEPAaUuLK]\}|&>>|;;&|(^|[^;]);&([[:space:]]|$)|\|&|\bwait +-n\b|\bEPOCH(SECONDS|REALTIME)\b|\$\{?BASHPID\b|\bprintf .*%\([^)]*\)T|(^|[^$])\{[A-Za-z_][A-Za-z0-9_]*\}[<>]|\bshopt .*\b(globstar|lastpipe)\b' /dev/null < "$files")" || true
     [ -z "$bad" ] || { printf '%s\n' "$bad" "These need bash 4; the scripts target /bin/bash 3.2." >&2; exit 1; }
-    failed=0
-    for check in docs skills keys; do
-        wait "${!check}" || failed=1
-        cat "$tmp/$check" >&2
+    for pid in ${checks[@]+"${checks[@]}"}; do
+        wait "$pid" || failed=1
+    done
+    for check in docs skills claude-keys; do
+        if [ -f "$tmp/$check" ]; then cat "$tmp/$check" >&2; fi
     done
     exit "$failed"
 

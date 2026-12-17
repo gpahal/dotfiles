@@ -15,20 +15,19 @@ Have workers raise questions immediately through the native parent channel. If t
 
 ## Related features
 
-1. Group new features with work already targeting the same branch and checks. Queue one implementation job per task and one `batch` job linked to all of them. Record the common base, dependencies, integration order and shared checks. Give shared interfaces or conflicting edits one owner. Agree on the interface first and serialize only the dependent edits.
-2. Start independent workers together from that base in separate worktrees, even within one subsystem. Each implements its change, runs targeted checks in its own tree and returns the exact revision or patch and results. Assign shared tests, builds and any required full suite only to the batch worker.
-3. When all inputs pass, give one integration worker the accepted revisions or patches. Verify the target still matches the base. Combine changes in dependency order in one isolated checkout. Squash-merge each branch only with permission to merge and commit. Otherwise apply patches locally for verification and keep the changes uncommitted. Never update the user's target without permission.
-4. Rerun affected tests after conflicts or fixes. Run shared checks once on the combined tree. Record the inputs, final revision or patch digest, commands and results in the batch report. Reuse results only for unchanged inputs. On failure keep tasks open, isolate the failure and retry affected work. Recheck the combined result before closing any member.
-
-To change membership before launch, stop just the queued batch and queue its replacement. If a member stalls, split ready and deferred tasks into separate batches. Once claimed, keep the batch fixed and put new features in the next one. Serialize integrations into the same target and recheck the base and inputs after each batch.
+1. Register each related task with [`group`](journal.md#actions) before dispatch. Use the same target branch, base revision and suite for changes that can safely ship together. Declare dependencies and assign conflicting edits to one owner. Agree on interfaces first.
+2. Start independent workers from that base in separate worktrees. Each implements its change, runs targeted checks and returns its exact revision or patch. Release its agent slot once the assigned work passes. Let [compute workers](compute.md) handle shared work. Keep the patches available until integrated.
+3. Process completion events together. When an integration worker is available, freeze each target's `ready` group with `batch`. Include all compatible ready changes. Let slower tasks join a later batch. Keep integrating one batch at a time per target while other workers continue.
+4. Give the integration worker the ordered inputs and last verified result in `integrations`. Verify the base again. If it moved, revalidate affected inputs and regroup. With merge and commit permission, squash-merge each branch in order in an isolated checkout. Otherwise apply patches locally and retain the combined patch outside the checkout. Stack the next batch on any earlier unmerged changes for that target. Never update the user's target without permission.
+5. Run shared checks once on the combined tree. Rerun affected tests after conflicts or fixes. For expensive checks, register the compute jobs against all affected tasks. Once the integration worker exits, record `prepared` with the combined digest and patch location. This frees its agent slot while keeping the target reserved. Accept the batch only after all required results match. Include inputs, combined revision or patch location and evidence in `done`. On failure isolate the failing subset and interactions. Stop the failed batch, record decisions for changed inputs and regroup the rest. Reuse only verified unchanged results.
 
 ## Limits
 
-These are guidelines. Exceed one when the task needs it, and tell the user why. A lower limit from the user or host always wins.
+Lower user and host limits always win.
 
-- **Jobs.** Run up to 8 at once, and up to 20 agents counting workers and the subagents granted to them. Count a grant until its worker finishes.
-- **Room.** Before each job run `heavy status`. Start the job only with 1 GB of memory left for each agent it may run, both under the agent sessions' cap, when shown, and on the machine, and with disk for another checkout. Without `heavy` skip this check.
-- **Queue.** Tell the user why a job has to wait. When a job finishes, start the oldest ready job that fits. With nothing running, no completion event will come, so tell the user what is short instead of waiting.
+- **Jobs.** Up to 10 concurrent jobs and 25 agents including granted subagents. Pass each grant to `claim`. Keep one job and agent free for ready integration or shared compute. Prioritize those jobs before filling the remaining slots.
+- **Room.** Before each launch run `heavy status`. Budget at least 1 GiB per new agent, including subagent grants. Deduct outstanding grants and recent launches whose memory is not yet reflected in usage. Check both machine memory and the agent sessions' remaining allowance. Count the full compute reservation against session headroom when a sandbox prevents access to the separate systemd scope. Check disk space for the checkout and outputs. Without `heavy`, use available host limits.
+- **Queue.** Start the oldest ready job that fits. Explain delays. Defer a heavy submission on queue pressure only while another completion will wake you. With nothing running, submit one eligible job to the FIFO queue or report the resource shortage.
 - **Failures.** When a command was killed for memory, have the worker rerun it through `heavy` with enough memory. On a usage limit, a full disk or a refused spawn, start nothing new and tell the user, with the reset time when known. Never retry a refused spawn immediately.
 
 ## Subagents of workers

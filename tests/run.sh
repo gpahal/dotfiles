@@ -1,7 +1,7 @@
 #!/bin/bash
 set -uo pipefail
 
-# Run every tests/test-*.sh, or the named ones, $TEST_JOBS at a time (default: the CPU count), under
+# Run every tests/test-*.sh, or the named ones, $TEST_JOBS at a time (CPU count, capped by HEAVY_CPUS), under
 # this script's bash. Each test gets its own dir under one temp dir, with its HOME, TMUX_TMPDIR,
 # and sandbox in it; the run shows the output of a test that fails or skips, then the five slowest
 # tests in whole seconds.
@@ -123,7 +123,7 @@ else
 fi
 
 jobs="${TEST_JOBS:-$(getconf _NPROCESSORS_ONLN 2> /dev/null || echo 2)}"
-for setting in "TEST_JOBS=$jobs" "TEST_TIMEOUT=$TEST_TIMEOUT"; do
+for setting in "TEST_JOBS=$jobs" "TEST_TIMEOUT=$TEST_TIMEOUT" "HEAVY_CPUS=${HEAVY_CPUS-$jobs}"; do
     case "${setting#*=}" in
         '' | *[!0-9]* | 0*)
             echo "${setting%%=*} must be a positive integer, not '${setting#*=}'" >&2
@@ -131,6 +131,9 @@ for setting in "TEST_JOBS=$jobs" "TEST_TIMEOUT=$TEST_TIMEOUT"; do
             ;;
     esac
 done
+if [ "$jobs" -gt "${HEAVY_CPUS-$jobs}" ]; then
+    jobs="$HEAVY_CPUS"
+fi
 
 # /tmp keeps TMUX_TMPDIR under macOS's socket path limit
 tmp="$(mktemp -d /tmp/dotfiles-run.XXXXXX)" || exit 1

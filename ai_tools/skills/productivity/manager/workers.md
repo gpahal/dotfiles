@@ -13,13 +13,21 @@ Outside T3, if the host supports an asynchronous launcher with completion notifi
 
 Have workers raise questions immediately through the native parent channel. If they cannot, return a blocked completion with question, options and costs. Never leave a worker waiting silently. If the host cannot wake the parent, require an authorized notification route before starting unattended work. Disclose when alerts require a live session. Never configure external notifications without permission.
 
+## Related features
+
+1. Register each related task with [`group`](journal.md#actions) before dispatch. Use the same target branch, base revision and suite for changes that can safely ship together. Declare dependencies and assign conflicting edits to one owner. Agree on interfaces first.
+2. Start independent workers from that base in separate worktrees. Each implements its change, runs targeted checks and returns its exact revision or patch. Release its agent slot once the assigned work passes. Let [compute workers](compute.md) handle shared work. Keep the patches available until integrated.
+3. Process completion events together. When an integration worker is available, freeze each target's `ready` group with `batch`. Include all compatible ready changes. Let slower tasks join a later batch. Keep integrating one batch at a time per target while other workers continue.
+4. Give the integration worker the ordered inputs and last verified result in `integrations`. Verify the base again. If it moved, revalidate affected inputs and regroup. With merge and commit permission, squash-merge each branch in order in an isolated checkout. Otherwise apply patches locally and retain the combined patch outside the checkout. Stack the next batch on any earlier unmerged changes for that target. Never update the user's target without permission.
+5. Run shared checks once on the combined tree. Rerun affected tests after conflicts or fixes. For expensive checks, register the compute jobs against all affected tasks. Once the integration worker exits, record `prepared` with the combined digest and patch location. This frees its agent slot while keeping the target reserved. Accept the batch only after all required results match. Include inputs, combined revision or patch location and evidence in `done`. On failure isolate the failing subset and interactions. Stop the failed batch, record decisions for changed inputs and regroup the rest. Reuse only verified unchanged results.
+
 ## Limits
 
-These are guidelines. Exceed one when the task needs it, and tell the user why. A lower limit from the user or host always wins.
+Lower user and host limits always win.
 
-- **Jobs.** Run up to 8 at once, and up to 20 agents counting workers and the subagents granted to them. Count a grant until its worker finishes.
-- **Room.** Before each job run `heavy status`. Start the job only with 1 GB of memory left for each agent it may run, both under the agent sessions' cap, when shown, and on the machine, and with disk for another checkout. Without `heavy` skip this check.
-- **Queue.** Record a job that has to wait with `queue` and tell the user why. When a job finishes, start the oldest queued job that fits. With nothing running, no completion event will come, so tell the user what is short instead of waiting.
+- **Jobs.** Up to 10 concurrent jobs and 25 agents including granted subagents. Pass each grant to `claim`. Keep one job and agent free for ready integration or shared compute. Prioritize those jobs before filling the remaining slots.
+- **Room.** Before each launch run `heavy status`. Budget at least 1 GiB per new agent, including subagent grants. Deduct outstanding grants and recent launches whose memory is not yet reflected in usage. Check both machine memory and the agent sessions' remaining allowance. Count the full compute reservation against session headroom when a sandbox prevents access to the separate systemd scope. Check disk space for the checkout and outputs. Without `heavy`, use available host limits.
+- **Queue.** Start the oldest ready job that fits. Explain delays. Defer a heavy submission on queue pressure only while another completion will wake you. With nothing running, submit one eligible job to the FIFO queue or report the resource shortage.
 - **Failures.** When a command was killed for memory, have the worker rerun it through `heavy` with enough memory. On a usage limit, a full disk or a refused spawn, start nothing new and tell the user, with the reset time when known. Never retry a refused spawn immediately.
 
 ## Subagents of workers
@@ -30,7 +38,7 @@ Grant a worker no subagents by default. Grant up to three at once when its job s
 2. Give every editing subagent its own isolated worktree, based on the worker's current commit, and paths that overlap no other agent's. Verify the base before it edits. Read-only subagents may share the worker's checkout. If isolation is unavailable, the worker makes the edits.
 3. Report each subagent's ID, checkout and branch to the manager, when it starts if the host can message the manager during a job, else in the completion event. The manager records them on the worker's job with `note`.
 4. Forward corrections and questions between the manager and affected subagents. Acknowledge a correction only after they have.
-5. Integrate subagent edits one at a time into the worker's branch and rerun the job's checks. Without permission to commit, take the edits as patches.
+5. Integrate subagent edits one at a time into the worker's branch and run the job's targeted checks on the combined changes. Without permission to commit, take the edits as patches.
 6. Before completing, stop every subagent and follow [safe cleanup](#safe-cleanup) as owner of their checkouts, with the worker's branch as the target. Report any retained checkout and why.
 
 ## Safe cleanup

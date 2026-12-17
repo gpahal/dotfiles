@@ -34,11 +34,12 @@ def compacted(transcript):
 
 
 def reminder(state):
+    tasks = sum("closed" not in task for task in state["tasks"].values())
     jobs = list(state["jobs"].values())
     ended = jobs.count("done") + jobs.count("stopped")
     unfinished = len(jobs) - ended - jobs.count("cleaned")
     return (f"{MARKER} This conversation is still the active project manager: owner {state['owner']}, "
-            f"journal sequence {state['seq']}, {unfinished} unfinished jobs, "
+            f"journal sequence {state['seq']}, {tasks} open tasks, {unfinished} unfinished jobs, "
             f"{ended} ended but not cleaned up. Before anything else reread {SKILL} and recover as it says. Until the user releases the role, delegate the work, "
             "run one-off commands only in the background, and never block, wait or poll.")
 

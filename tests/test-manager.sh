@@ -120,8 +120,54 @@ assert_eq no "$(reminded "$(session mine)" C)" "a released role"
 cd "$repo"
 log="$repo/.scratch/manager.jsonl"
 assert_eq 17 "$(jq -s length "$log")" "one record per accepted event across worktrees"
+# A failed attempt and a cleaned success both survive handoff. Only the combined result can
+# close either task, even if the integration worker has to retry.
+assert_exit 0 journal D 17 resume - start session
+assert_exit 0 journal D 18 filter filter task 'Exclude drafts'
+assert_exit 0 journal D 19 count count task 'Count visible reviews'
+assert_exit 1 journal D 20 unlinked one queue filter
+assert_exit 1 journal D 20 bypass-queue one claim filter
+assert_exit 0 journal D 20 plan combine batch 'Check inbox' filter count
+assert_exit 1 journal D 20 plan combine batch 'Check inbox' filter
+assert_exit 0 journal D 21 a one queue filter filter
+assert_exit 0 journal D 22 b two queue count count
+assert_exit 0 journal D 23 c one claim run
+assert_exit 0 journal D 24 d two claim run
+assert_exit 0 journal D 25 e one started worker1
+assert_exit 0 journal D 26 f two started worker2
+assert_exit 0 journal D 27 g one "done" patch1
+assert_exit 0 journal D 28 h one cleaned released
+assert_exit 1 journal D 29 early-close filter complete one
+assert_exit 1 journal D 29 premature combine claim run
+assert_exit 0 journal D 29 i two stop failed
+assert_exit 0 journal D 30 j two cleaned released
+assert_exit 0 journal D 31 k - off switch
+cd "$tree"
+assert_exit 0 journal E 32 l - start session
+assert_contains "$(python3 "$scripts/role-hook.py" <<< "$(session mine)")" '2 open tasks'
+assert_eq 'one null patch1 failed' "$(journal | jq -r '[.tasks.filter.result, .tasks.count.result, (.events[] |
+    select(.action == "done" or .action == "stop") | .detail)] | map(tostring) | join(" ")')" "task evidence after cleanup"
+assert_exit 1 journal E 33 missing combine claim run
+assert_exit 0 journal E 33 m retry queue count count
+assert_exit 0 journal E 34 n retry claim run
+assert_exit 0 journal E 35 o retry started worker3
+assert_exit 0 journal E 36 p retry "done" patch2
+assert_exit 0 journal E 37 q combine claim run
+assert_exit 1 journal E 38 changed-input extra queue 'Change badge' count
+assert_exit 0 journal E 38 r combine stop refused
+assert_exit 1 journal E 39 bypass count complete retry
+assert_exit 0 journal E 39 s combined batch 'Check inbox' filter count
+assert_exit 0 journal E 40 t combined claim run
+assert_exit 0 journal E 41 u combined started worker4
+assert_exit 0 journal E 42 v combined "done" verified
+assert_exit 1 journal E 43 wrong filter complete one
+assert_exit 0 journal E 43 w filter complete combined
+assert_exit 0 journal E 44 x count decision 'Also exclude muted reviews'
+assert_exit 1 journal E 45 outdated count complete combined
+assert_eq '["count"]' "$(journal | jq -c '.tasks | keys')" "only the amended task stays open"
+cd "$repo"
 printf '{' >> "$log"
-assert_exit 1 journal C 17 rewrite test note repair
+assert_exit 1 journal E 45 rewrite test note repair
 mv "$log" "$log.broken"
 ln -s "$log.broken" "$log"
 assert_exit 1 journal

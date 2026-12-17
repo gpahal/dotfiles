@@ -97,6 +97,7 @@ def lock(stream, write):
 # An unanswered question survives a correction or lesson. Stop/release never implies success.
 transitions = {
     "queue": ({None}, "queued"),
+    "batch": ({None}, "queued"),
     "claim": ({None, "queued"}, "claimed"),
     "started": ({"claimed"}, "running"),
     "question": ({"claimed", "running"}, "blocked"),
@@ -106,6 +107,64 @@ transitions = {
     "done": ({"running"}, "done"),
     "cleaned": ({"done", "stopped"}, "cleaned"),
 }
+
+
+def pending(state, job):
+    return state["jobs"][job] not in ("done", "stopped", "cleaned")
+
+
+def update_task(state, event):
+    tasks = state["tasks"]
+    key, action, detail = event["job"], event["action"], event["detail"]
+    if action == "task":
+        require(key != "-" and key not in tasks and key not in state["jobs"], "Expected a fresh task ID")
+        tasks[key] = {"goal": detail, "jobs": [], "result": None}
+        return
+    require(key in tasks and "closed" not in tasks[key], "Expected an open task")
+    task = tasks[key]
+    if action == "decision":
+        task["result"] = None
+    elif action in ("complete", "cancel"):
+        require(not any(pending(state, job) for job in task["jobs"]), "Task still has unfinished jobs")
+        if action == "complete":
+            require(detail == task["result"], "Expected the task's latest accepted job ID")
+            require("batch" not in task or detail == task["batch"], "Task still needs an accepted batch")
+        task["closed"] = action
+
+
+def update_job(state, event):
+    job, action = event["job"], event["action"]
+    allowed, target = transitions[action]
+    require(job != "-" and job not in state["tasks"] and state["jobs"].get(job) in allowed,
+            "Invalid job transition")
+    # Journals predating tasks contain direct claims and unlinked queue entries.
+    if state["tasks"] and action == "claim":
+        require(job in state["jobs"], "Queue a linked job before claiming it")
+    if action in ("queue", "batch"):
+        ids = event.get("tasks", [])
+        require(ids or (action == "queue" and not state["tasks"]), "Expected a task ID")
+        state["links"][job] = ids
+        for key in ids:
+            task = state["tasks"].get(key)
+            require(task and "closed" not in task and job not in task["jobs"], "Expected distinct open tasks")
+            if action == "batch":
+                require("batch" not in task or not pending(state, task["batch"]), "Task already has a batch")
+                task["batch"] = job
+            elif "batch" in task and pending(state, task["batch"]):
+                require(state["jobs"][task["batch"]] == "queued", "Batch already claimed. Reconcile it first.")
+            task["jobs"].append(job)
+    for key in state["links"].get(job, []):
+        task = state["tasks"][key]
+        batch = job == task.get("batch")
+        if batch and action in ("claim", "done"):
+            require(task["result"] and not any(pending(state, j) for j in task["jobs"] if j != job),
+                    "Batch inputs are not ready")
+        if action == "done":
+            task["result"] = job
+        elif action == "stop" and not batch:
+            # Keep accepted inputs when only the batch failed.
+            task["result"] = None
+    state["jobs"][job] = target
 
 
 def apply(state, event, owners):
@@ -130,12 +189,15 @@ def apply(state, event, owners):
             state["owner"] = None
             state["conversations"] = []
         elif action in transitions:
-            allowed, target = transitions[action]
-            require(job != "-" and state["jobs"].get(job) in allowed, "Invalid job transition")
-            state["jobs"][job] = target
+            update_job(state, event)
+        elif action in ("task", "complete", "cancel"):
+            update_task(state, event)
         else:
             require(action in ("decision", "lesson", "note"), "Unknown action")
-            require(job == "-" or job in state["jobs"], "Unknown job")
+            if job in state["tasks"]:
+                update_task(state, event)
+            else:
+                require(job == "-" or job in state["jobs"], "Unknown job")
     state["seq"] = event["seq"]
     # From every event, since a T3 Code thread can move to another client's session
     if state["owner"]:
@@ -144,7 +206,7 @@ def apply(state, event, owners):
 
 def replay(stream):
     """The state after every event in the journal, the events by ID, and every owner ID used."""
-    state = {"owner": None, "seq": 0, "jobs": {}, "conversations": []}
+    state = {"owner": None, "seq": 0, "tasks": {}, "jobs": {}, "links": {}, "conversations": []}
     seen = {}
     owners = set()
     for line in stream:
@@ -157,16 +219,20 @@ def replay(stream):
 
 
 # Every result repeats the role, since a long or compacted conversation can lose the skill's text.
-# It counts the cleaned jobs and leaves out their events, and who held the role before, unless
-# everything is asked for.
+# Keep evidence for open tasks even after their workers' checkouts are gone.
 def show(state, everything=False):
     if not everything:
+        closed = {key for key, task in state["tasks"].items() if "closed" in task}
+        state["tasks"] = {key: task for key, task in state["tasks"].items() if key not in closed}
+        linked = {job for task in state["tasks"].values() for job in task["jobs"]}
         cleaned = {job for job, status in state["jobs"].items() if status == "cleaned"}
         state["jobs"] = {job: status for job, status in state["jobs"].items() if job not in cleaned}
         state["cleaned"] = len(cleaned)
         if "events" in state:
+            hidden = closed | (cleaned - linked)
             state["events"] = [e for e in state["events"]
-                               if e["job"] not in cleaned and e["action"] not in ("start", "off", "takeover")]
+                               if e["job"] not in hidden and e["action"] not in ("start", "off", "takeover")]
+    del state["links"]
     if state["owner"]:
         state["yours"] = yours(state, client_id())
         skill = Path(__file__).resolve().parent.parent / "SKILL.md"
@@ -180,7 +246,8 @@ def main(args):
     everything = args == ["--all"]
     if everything:
         args = []
-    require(not args or len(args) == 6, "Usage: journal.py [--all | OWNER SEQ EVENT JOB ACTION DETAIL]")
+    require(not args or len(args) == 6 or (len(args) > 6 and args[4] in ("queue", "batch")),
+            "Usage: journal.py [--all | OWNER SEQ EVENT ID ACTION DETAIL [TASK ...]]")
     stream = journal(bool(args))
     if stream is None:
         show(dict(replay([])[0], events=[]))
@@ -190,11 +257,14 @@ def main(args):
         stream.seek(0)
         state, seen, owners = replay(stream)
         if args:
-            owner, seq, key, job, action, detail = args
+            owner, seq, key, job, action, detail, *tasks = args
             require(all(a.strip() for a in args), "Empty field")
             event = dict(owner=owner, seq=int(seq) + 1, id=key, job=job, action=action, detail=detail)
+            if tasks:
+                event["tasks"] = tasks
             if key in seen:
-                require(all(seen[key][k] == v for k, v in event.items()), "Event ID collision")
+                require(seen[key].get("tasks", []) == tasks and
+                        all(seen[key][k] == v for k, v in event.items()), "Event ID collision")
                 state["result"] = "duplicate"
             else:
                 event["conversation"] = [i for i in (client_id(), thread_id()) if i]

@@ -13,13 +13,22 @@ Outside T3, if the host supports an asynchronous launcher with completion notifi
 
 Have workers raise questions immediately through the native parent channel. If they cannot, return a blocked completion with question, options and costs. Never leave a worker waiting silently. If the host cannot wake the parent, require an authorized notification route before starting unattended work. Disclose when alerts require a live session. Never configure external notifications without permission.
 
+## Related features
+
+1. Group new features with work already targeting the same branch and checks. Queue one implementation job per task and one `batch` job linked to all of them. Record the common base, dependencies, integration order and shared checks. Give shared interfaces or conflicting edits one owner. Agree on the interface first and serialize only the dependent edits.
+2. Start independent workers together from that base in separate worktrees, even within one subsystem. Each implements its change, runs targeted checks in its own tree and returns the exact revision or patch and results. Assign shared tests, builds and any required full suite only to the batch worker.
+3. When all inputs pass, give one integration worker the accepted revisions or patches. Verify the target still matches the base. Combine changes in dependency order in one isolated checkout. Squash-merge each branch only with permission to merge and commit. Otherwise apply patches locally for verification and keep the changes uncommitted. Never update the user's target without permission.
+4. Rerun affected tests after conflicts or fixes. Run shared checks once on the combined tree. Record the inputs, final revision or patch digest, commands and results in the batch report. Reuse results only for unchanged inputs. On failure keep tasks open, isolate the failure and retry affected work. Recheck the combined result before closing any member.
+
+To change membership before launch, stop just the queued batch and queue its replacement. If a member stalls, split ready and deferred tasks into separate batches. Once claimed, keep the batch fixed and put new features in the next one. Serialize integrations into the same target and recheck the base and inputs after each batch.
+
 ## Limits
 
 These are guidelines. Exceed one when the task needs it, and tell the user why. A lower limit from the user or host always wins.
 
 - **Jobs.** Run up to 8 at once, and up to 20 agents counting workers and the subagents granted to them. Count a grant until its worker finishes.
 - **Room.** Before each job run `heavy status`. Start the job only with 1 GB of memory left for each agent it may run, both under the agent sessions' cap, when shown, and on the machine, and with disk for another checkout. Without `heavy` skip this check.
-- **Queue.** Record a job that has to wait with `queue` and tell the user why. When a job finishes, start the oldest queued job that fits. With nothing running, no completion event will come, so tell the user what is short instead of waiting.
+- **Queue.** Tell the user why a job has to wait. When a job finishes, start the oldest ready job that fits. With nothing running, no completion event will come, so tell the user what is short instead of waiting.
 - **Failures.** When a command was killed for memory, have the worker rerun it through `heavy` with enough memory. On a usage limit, a full disk or a refused spawn, start nothing new and tell the user, with the reset time when known. Never retry a refused spawn immediately.
 
 ## Subagents of workers
@@ -30,7 +39,7 @@ Grant a worker no subagents by default. Grant up to three at once when its job s
 2. Give every editing subagent its own isolated worktree, based on the worker's current commit, and paths that overlap no other agent's. Verify the base before it edits. Read-only subagents may share the worker's checkout. If isolation is unavailable, the worker makes the edits.
 3. Report each subagent's ID, checkout and branch to the manager, when it starts if the host can message the manager during a job, else in the completion event. The manager records them on the worker's job with `note`.
 4. Forward corrections and questions between the manager and affected subagents. Acknowledge a correction only after they have.
-5. Integrate subagent edits one at a time into the worker's branch and rerun the job's checks. Without permission to commit, take the edits as patches.
+5. Integrate subagent edits one at a time into the worker's branch and run the job's targeted checks on the combined changes. Without permission to commit, take the edits as patches.
 6. Before completing, stop every subagent and follow [safe cleanup](#safe-cleanup) as owner of their checkouts, with the worker's branch as the target. Report any retained checkout and why.
 
 ## Safe cleanup

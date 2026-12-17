@@ -33,7 +33,11 @@ assert_exit 1 journal A 0 unsafe - start session
 chmod 700 .scratch
 assert_exit 0 journal A 0 first - start session
 assert_exit 1 journal B 1 second - start other
-assert_exit 0 journal A 1 start-task test claim scope
+assert_exit 1 journal A 1 unlinked test queue scope
+assert_exit 1 journal A 1 direct test claim scope
+# A pre-task journal can still resume a direct claim and a queued job.
+log="$repo/.scratch/manager.jsonl"
+echo '{"owner":"A","seq":2,"id":"start-task","job":"test","action":"claim","detail":"scope"}' >> "$log"
 cd "$tree"
 assert_exit 0 journal A 1 start-task test claim scope
 assert_contains "$RUN_OUTPUT" '"duplicate"'
@@ -103,7 +107,7 @@ chmod 770 "$repo/.scratch"
 assert_contains "$(ANTIGRAVITY_CONVERSATION_ID=mine python3 "$scripts/role-hook.py" --check)" "Couldn't read"
 chmod 700 "$repo/.scratch"
 # A queued job is claimed once there's room, and a running one can acknowledge a correction
-assert_exit 0 journal C 11 wait later queue goal
+echo '{"owner":"C","seq":12,"id":"wait","job":"later","action":"queue","detail":"goal"}' >> "$log"
 assert_exit 1 journal C 12 early later started worker
 assert_exit 0 journal C 12 room later claim goal
 assert_exit 0 journal C 13 live2 later started worker
@@ -118,7 +122,6 @@ assert_exit 0 journal C 16 released - off switch
 assert_eq no "$(reminded "$(session mine)" C)" "a released role"
 
 cd "$repo"
-log="$repo/.scratch/manager.jsonl"
 assert_eq 17 "$(jq -s length "$log")" "one record per accepted event across worktrees"
 # A failed attempt and a cleaned success both survive handoff. Only the combined result can
 # close either task, even if the integration worker has to retry.
@@ -159,15 +162,33 @@ assert_exit 1 journal E 39 bypass count complete retry
 assert_exit 0 journal E 39 s combined batch 'Check inbox' filter count
 assert_exit 0 journal E 40 t combined claim run
 assert_exit 0 journal E 41 u combined started worker4
-assert_exit 0 journal E 42 v combined "done" verified
-assert_exit 1 journal E 43 wrong filter complete one
-assert_exit 0 journal E 43 w filter complete combined
-assert_exit 0 journal E 44 x count decision 'Also exclude muted reviews'
-assert_exit 1 journal E 45 outdated count complete combined
+# Steering cannot make a stale batch valid. Only the changed input needs another worker.
+assert_exit 0 journal E 42 amend count decision 'Omit archived reviews'
+assert_exit 0 journal E 43 heard combined ack correction
+assert_exit 1 journal E 44 stale-batch combined "done" verified
+assert_exit 0 journal E 44 cancel combined stop cancelled
+assert_exit 0 journal E 45 old older queue count count
+assert_exit 0 journal E 46 old-claim older claim run
+assert_exit 0 journal E 47 fix revised queue count count
+assert_exit 0 journal E 48 fix-claim revised claim run
+assert_exit 0 journal E 49 fix-start revised started worker5
+assert_exit 0 journal E 50 fix-done revised "done" patch3
+assert_exit 0 journal E 51 old-stop older stop superseded
+assert_exit 0 journal E 52 optional extra queue filter filter
+assert_exit 0 journal E 53 drop extra stop unnecessary
+assert_exit 0 journal E 54 replace final batch 'Check inbox' filter count
+assert_exit 0 journal E 55 reclaim final claim run
+assert_exit 0 journal E 56 restart final started worker6
+assert_exit 0 journal E 57 v final "done" verified
+assert_exit 1 journal E 58 review review queue 'Review combined change' filter count
+assert_exit 1 journal E 58 wrong filter complete one
+assert_exit 0 journal E 58 w filter complete final
+assert_exit 0 journal E 59 x count decision 'Also exclude muted reviews'
+assert_exit 1 journal E 60 outdated count complete final
 assert_eq '["count"]' "$(journal | jq -c '.tasks | keys')" "only the amended task stays open"
 cd "$repo"
 printf '{' >> "$log"
-assert_exit 1 journal E 45 rewrite test note repair
+assert_exit 1 journal E 60 rewrite test note repair
 mv "$log" "$log.broken"
 ln -s "$log.broken" "$log"
 assert_exit 1 journal

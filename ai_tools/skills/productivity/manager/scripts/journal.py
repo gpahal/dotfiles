@@ -137,16 +137,15 @@ def update_job(state, event):
     allowed, target = transitions[action]
     require(job != "-" and job not in state["tasks"] and state["jobs"].get(job) in allowed,
             "Invalid job transition")
-    # Journals predating tasks contain direct claims and unlinked queue entries.
-    if state["tasks"] and action == "claim":
-        require(job in state["jobs"], "Queue a linked job before claiming it")
     if action in ("queue", "batch"):
         ids = event.get("tasks", [])
-        require(ids or (action == "queue" and not state["tasks"]), "Expected a task ID")
+        require(ids or action == "queue", "Expected a task ID")
         state["links"][job] = ids
         for key in ids:
             task = state["tasks"].get(key)
             require(task and "closed" not in task and job not in task["jobs"], "Expected distinct open tasks")
+            if "batch" in task and task["result"] == task["batch"]:
+                raise SystemExit("Batch accepted. Use a separate task for review or record a decision for changes.")
             if action == "batch":
                 require("batch" not in task or not pending(state, task["batch"]), "Task already has a batch")
                 task["batch"] = job
@@ -161,8 +160,9 @@ def update_job(state, event):
                     "Batch inputs are not ready")
         if action == "done":
             task["result"] = job
-        elif action == "stop" and not batch:
-            # Keep accepted inputs when only the batch failed.
+        elif (action == "stop" and not batch and state["jobs"][job] != "queued" and task["result"]
+              and task["jobs"].index(job) > task["jobs"].index(task["result"])):
+            # Dropping a queued job or stopping a superseded attempt leaves the accepted result intact.
             task["result"] = None
     state["jobs"][job] = target
 
@@ -267,6 +267,11 @@ def main(args):
                         all(seen[key][k] == v for k, v in event.items()), "Event ID collision")
                 state["result"] = "duplicate"
             else:
+                # Enforce links on new writes. Older journals can replay and retry their original events.
+                if action in ("queue", "batch"):
+                    require(tasks, "Expected a task ID")
+                if action == "claim":
+                    require(job in state["jobs"], "Queue a linked job before claiming it")
                 event["conversation"] = [i for i in (client_id(), thread_id()) if i]
                 apply(state, event, owners)
                 event["time"] = datetime.datetime.now(datetime.timezone.utc).isoformat()

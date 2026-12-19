@@ -28,9 +28,104 @@ assert_exit 1 journal
 echo '.scratch/' >> .git/info/exclude
 assert_exit 0 journal
 [ ! -e .scratch ] || fail "reading created a journal"
-mkdir -m 770 .scratch
+mkdir -m 777 .scratch
 assert_exit 1 journal A 0 unsafe - start session
 chmod 700 .scratch
+# Group write passes only on Linux without an access ACL when the group is the owner's enumerated
+# private primary group, as Ubuntu's umask 002 leaves it. Exercise both journal reads and publish.
+sample="$SANDBOX/scratch-sample"
+echo payload > "$sample"
+python3 - "$scripts" "$repo/.scratch" "$sample" <<'PY' || fail ".scratch permission checks failed"
+import contextlib, errno, grp, io, os, pwd, shutil, sys
+from types import SimpleNamespace as NS
+sys.dont_write_bytecode = True
+sys.path.insert(0, sys.argv[1])
+import journal
+
+scratch, sample = sys.argv[2], sys.argv[3]
+me, uid = "me", os.getuid()
+real_fstat = os.fstat
+scratch_id = (os.stat(scratch).st_dev, os.stat(scratch).st_ino)
+groups = {
+    1: NS(gr_gid=1, gr_name=me, gr_mem=[]),
+    2: NS(gr_gid=2, gr_name="staff", gr_mem=[]),
+    4: NS(gr_gid=4, gr_name=me, gr_mem=["other"]),
+    5: NS(gr_gid=5, gr_name=me, gr_mem=[]),
+}
+state = {"uid": uid, "owner_gid": 1, "gid": 1, "other_gid": 3, "mode": 0o40775,
+         "enumerated": True, "groups_enum": True, "dup_gid": False, "acl": "none"}
+
+def current_users():
+    return [NS(pw_name=me, pw_uid=uid, pw_gid=state["owner_gid"]),
+            NS(pw_name="other", pw_uid=uid + 1, pw_gid=state["other_gid"])]
+
+def current_groups():
+    if not state["groups_enum"]:
+        return []
+    entries = list(groups.values())
+    if state["dup_gid"] == "alias":
+        entries.append(NS(gr_gid=1, gr_name="alias", gr_mem=["other"]))
+    elif state["dup_gid"] == "same":
+        entries.append(NS(gr_gid=1, gr_name=me, gr_mem=[]))
+    return entries
+
+def fake_fstat(fd):
+    info = real_fstat(fd)
+    if (info.st_dev, info.st_ino) == scratch_id:
+        return NS(st_mode=state["mode"], st_uid=state["uid"], st_gid=state["gid"],
+                  st_dev=info.st_dev, st_ino=info.st_ino, st_nlink=info.st_nlink)
+    return info
+
+def fake_getxattr(fd, name):
+    if state["acl"] == "present":
+        return b"\x02\x00\x00\x00"
+    if state["acl"] == "error":
+        raise OSError(errno.EOPNOTSUPP, "unsupported")
+    raise OSError(getattr(errno, "ENODATA", errno.ENOENT), "no data")
+
+os.fstat = fake_fstat
+os.getxattr = fake_getxattr
+pwd.getpwuid = lambda u: next(x for x in current_users() if x.pw_uid == u)
+pwd.getpwall = lambda: current_users() if state["enumerated"] else []
+grp.getgrgid = lambda g: groups[g]
+grp.getgrall = current_groups
+
+def runs(argv):
+    try:
+        with contextlib.redirect_stdout(io.StringIO()):
+            journal.main(argv)
+        return True
+    except SystemExit:
+        return False
+
+base = dict(uid=uid, owner_gid=1, gid=1, other_gid=3, mode=0o40775,
+            enumerated=True, groups_enum=True, dup_gid=False, acl="none")
+cases = [
+    ("private primary group", {}, True),
+    ("shared group", dict(owner_gid=2, gid=2), False),
+    ("non-primary same-named group", dict(owner_gid=1, gid=5), False),
+    ("other user primary group", dict(other_gid=1), False),
+    ("other group member", dict(owner_gid=4, gid=4), False),
+    ("duplicate GID alias record", dict(dup_gid="alias"), False),
+    ("duplicate GID identical record", dict(dup_gid="same"), False),
+    ("group missing from getgrall", dict(groups_enum=False), False),
+    ("owner missing from getpwall", dict(enumerated=False), False),
+    ("unknown group", dict(owner_gid=99, gid=99), False),
+    ("different owner", dict(uid=uid + 1, mode=0o40700), False),
+    ("world write", dict(mode=0o40777), False),
+    ("access ACL present", dict(acl="present"), False),
+    ("xattr error", dict(acl="error"), False),
+    ("no group write", dict(owner_gid=2, gid=2, mode=0o40755, acl="present"), True),
+]
+for label, overrides, want in cases:
+    state.update(base, **overrides)
+    for op, argv in (("journal", []), ("publish", ["publish", sample])):
+        got = runs(argv)
+        if got != want:
+            raise SystemExit(f"{label} ({op}): expected {want}, got {got}")
+shutil.rmtree(os.path.join(scratch, "manager-artifacts"), ignore_errors=True)
+PY
+rm -f "$sample"
 assert_exit 0 journal A 0 first - start session
 assert_exit 1 journal B 1 second - start other
 assert_exit 1 journal A 1 unlinked test queue scope
@@ -103,7 +198,7 @@ moved=(CODEX_THREAD_ID= T3CODE_THREAD_ID=thread ANTIGRAVITY_CONVERSATION_ID=new)
 assert_eq null "$(yours "${moved[@]}")" "a T3 Code thread moved to another client"
 assert_contains "$(env "${moved[@]}" python3 "$scripts/role-hook.py" --check)" "can't tell"
 # A journal it can't read never counts as a role that's gone
-chmod 770 "$repo/.scratch"
+chmod 777 "$repo/.scratch"
 assert_contains "$(ANTIGRAVITY_CONVERSATION_ID=mine python3 "$scripts/role-hook.py" --check)" "Couldn't read"
 chmod 700 "$repo/.scratch"
 # A queued job is claimed once there's room, and a running one can acknowledge a correction

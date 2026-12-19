@@ -1,6 +1,6 @@
 # Skills
 
-Agent skills for Claude Code and Codex: [engineering](./engineering/README.md) and [productivity](./productivity/README.md). `bash ai_tools/setup.sh skills` installs them ([details](../README.md#skills)).
+Agent skills for Claude Code, Codex, and Antigravity: [engineering](./engineering/README.md) and [productivity](./productivity/README.md). `bash ai_tools/setup.sh skills` installs them ([details](../README.md#skills)).
 
 | You want to | Ask for | Where it stops |
 | --- | --- | --- |
@@ -11,7 +11,7 @@ Agent skills for Claude Code and Codex: [engineering](./engineering/README.md) a
 
 [Follow the example conversations](./EXAMPLES.md) or use any utility on its own. Claude Code uses `/name` and Codex uses `$name`. Use `deliver` for this workflow. Claude's built-in `/ship` stays separate.
 
-For several jobs at once, opt into [manager](productivity/manager/SKILL.md) with `/manager` in this conversation (`$manager` in Codex). [Try the conversation](./EXAMPLES.md#manage-the-project-from-here). It needs Python 3 and an ignored, user-owned `.scratch/` without group or world write access in the main checkout. Only one manager dispatches work at a time. Hosts without isolated background work and notifications report the limitation.
+For several jobs at once, opt into [manager](productivity/manager/SKILL.md) with `/manager` in this conversation (`$manager` in Codex). [Try the conversation](./EXAMPLES.md#manage-the-project-from-here). It needs Python 3 and an ignored, user-owned `.scratch/` writable by no other user in the main checkout. Only one manager dispatches work at a time. Hosts without isolated background work and notifications report the limitation.
 
 Ask the manager what's open, or run `python3 ~/.agents/skills/manager/scripts/journal.py` from any linked worktree. The [journal](productivity/manager/journal.md) keeps each task open across retries and checkout cleanup. For related features, workers implement and test in parallel. The manager groups ready changes by target, base and test suite. Workers [share builds and test results](productivity/manager/compute.md) when the inputs match. The tasks stay open until that combined result passes. Merging still requires your permission.
 

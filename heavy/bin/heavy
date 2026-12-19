@@ -127,11 +127,12 @@ now() {
     date +%s
 }
 
-# read_job <job dir>: sets JOB_MEM, JOB_CPUS, JOB_SINCE, JOB_CPULIST and JOB_CMD from its job file;
-# fails for a job that hasn't written one yet. No forks, since every waiting job reads them all.
+# read_job <job dir>: sets JOB_MEM, JOB_CPUS, JOB_SINCE, JOB_CPULIST, JOB_SCOPE and JOB_CMD from its
+# job file; fails for a job that hasn't written one yet. No forks, since every waiting job reads
+# them all.
 read_job() {
     local key value
-    JOB_MEM="" JOB_CPUS="" JOB_SINCE=0 JOB_CPULIST="" JOB_CMD=""
+    JOB_MEM="" JOB_CPUS="" JOB_SINCE=0 JOB_CPULIST="" JOB_SCOPE="" JOB_CMD=""
     [ -r "$1/job" ] || return 1
     while IFS='=' read -r key value; do
         case "$key" in
@@ -139,6 +140,7 @@ read_job() {
             cpus) JOB_CPUS="$value" ;;
             since) JOB_SINCE="$value" ;;
             cpulist) JOB_CPULIST="$value" ;;
+            scope) JOB_SCOPE="$value" ;;
             cmd) JOB_CMD="$value" ;;
         esac
     done < "$1/job"
@@ -239,7 +241,7 @@ show_room() {
     max="$(cat "$SESSIONS_CGROUP/memory.max" 2>/dev/null)" || max=""
     case "$max" in
         '' | *[!0-9]*) ;;
-        *) echo "Agent sessions: $(human "$(held "$SESSIONS_CGROUP/memory.stat")") of their $(human "$max") cap." ;;
+        *) echo "Agent sessions: $(human "$(held "$SESSIONS_CGROUP/memory.stat")") of their $(human "$max") cap ($(human "$RUN_SESSION_MEM") reserved in-session)." ;;
     esac
     mem="$(available_mem)"
     disk="$(df -Pk "$HOME" 2>/dev/null | awk 'NR == 2 { printf "%.0f\n", $4 * 1024 }')" || disk=""
@@ -248,19 +250,30 @@ show_room() {
 }
 
 show_status() {
-    local entry state t printed=false
+    local entry t printed=false scope_tag line
+    local run_lines=() queue_lines=()
     [ ! -d "$DIR" ] || reap
-    running
     t="$(now)"
+    RUN_MEM=0 RUN_SESSION_MEM=0 RUN_CPUS=0
+    for entry in "$DIR"/run/*; do
+        read_job "$entry" || continue
+        RUN_MEM=$((RUN_MEM + JOB_MEM))
+        scope_tag="${JOB_SCOPE:-session}"
+        [ "$scope_tag" == slice ] || RUN_SESSION_MEM=$((RUN_SESSION_MEM + JOB_MEM))
+        RUN_CPUS=$((RUN_CPUS + JOB_CPUS))
+        run_lines+=("$(printf '%-8s %6s %3s CPUs %5ss  %-7s  %s' running \
+            "$(human "$JOB_MEM")" "$JOB_CPUS" "$((t - JOB_SINCE))" "$scope_tag" "$JOB_CMD")")
+    done
+    for entry in "$DIR"/queue/*; do
+        read_job "$entry" || continue
+        queue_lines+=("$(printf '%-8s %6s %3s CPUs %5ss  %-7s  %s' waiting \
+            "$(human "$JOB_MEM")" "$JOB_CPUS" "$((t - JOB_SINCE))" - "$JOB_CMD")")
+    done
     echo "Budget: $(human "$BUDGET") and $TOTAL_CPUS CPUs. Reserved: $(human "$RUN_MEM") and $RUN_CPUS CPUs. Docker's containers: $(human "$(docker_mem)")."
     show_room
-    for state in run queue; do
-        for entry in "$DIR/$state"/*; do
-            read_job "$entry" || continue
-            printed=true
-            printf '%-8s %6s %3s CPUs %5ss  %s\n' "$([ "$state" == run ] && echo running || echo waiting)" \
-                "$(human "$JOB_MEM")" "$JOB_CPUS" "$((t - JOB_SINCE))" "$JOB_CMD"
-        done
+    for line in ${run_lines[@]+"${run_lines[@]}"} ${queue_lines[@]+"${queue_lines[@]}"}; do
+        printed=true
+        printf '%s\n' "$line"
     done
     "$printed" || echo "No jobs."
 }
@@ -522,10 +535,12 @@ while :; do
     sleep "$POLL"
 done
 
-echo "cpulist=$cpulist" >> "$DIR/queue/$NAME/job"
+{
+    echo "cpulist=$cpulist"
+    echo "scope=session"
+} >> "$DIR/queue/$NAME/job"
 mv "$DIR/queue/$NAME" "$DIR/run/$NAME"
 queued="$SECONDS"
-trap - EXIT
 
 # Unpinned where the CPUs aren't all this process's to use, as under a cpuset
 pin=()
@@ -533,6 +548,7 @@ if command -v taskset > /dev/null 2>&1 && taskset -c "$cpulist" true 2> /dev/nul
     pin=(taskset -c "$cpulist")
 fi
 capped=false
+scope=()
 if command -v systemd-run > /dev/null 2>&1; then
     # OOMPolicy=continue: systemd's default stops the scope on a kill, ending the job before it can
     # say why
@@ -540,8 +556,19 @@ if command -v systemd-run > /dev/null 2>&1; then
         -p OOMPolicy=continue)
     if "${scope[@]}" -- true 2> /dev/null; then
         capped=true
-        exec "${scope[@]}" -- ${pin[@]+"${pin[@]}"} "$SELF" __run "$NAME" "$mem" "$cpus" true "$queued" "$metrics" "$@"
+        if LC_ALL=C sed 's/^scope=session$/scope=slice/' "$DIR/run/$NAME/job" > "$DIR/run/$NAME/job.tmp" &&
+            [ -s "$DIR/run/$NAME/job.tmp" ]; then
+            mv "$DIR/run/$NAME/job.tmp" "$DIR/run/$NAME/job"
+        else
+            rm -f "$DIR/run/$NAME/job.tmp"
+        fi
+    else
+        scope=()
+        say "systemd can't be reached from here, as in a sandbox, so this job's memory counts against your session's cap, not the heavy budget. If it needs more, rerun it outside the sandbox."
     fi
-    say "systemd can't be reached from here, as in a sandbox, so this job's memory counts against your session's cap, not the heavy budget. If it needs more, rerun it outside the sandbox."
+fi
+trap - EXIT
+if "$capped"; then
+    exec "${scope[@]}" -- ${pin[@]+"${pin[@]}"} "$SELF" __run "$NAME" "$mem" "$cpus" true "$queued" "$metrics" "$@"
 fi
 exec ${pin[@]+"${pin[@]}"} "$SELF" __run "$NAME" "$mem" "$cpus" "$capped" "$queued" "$metrics" "$@"

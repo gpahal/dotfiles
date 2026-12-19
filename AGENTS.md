@@ -53,4 +53,4 @@ A manual step is the last resort. Automate in a step what a script can do. If an
 
 ## Skills
 
-Load `internal-write-agent-docs` before editing a skill or this file. Most skills are modified upstream copies (see the skills README's Acknowledgements), so port upstream diffs by hand and keep our changes. The `skills` step deletes every entry in `~/.agents/skills`, `~/.claude/skills`, and `~/.claude-backup/skills` it didn't install, apart from Claude Code's `synced` and dot-entries.
+Load `internal-write-agent-docs` before editing a skill or this file. Most skills are modified upstream copies (see the skills README's Acknowledgements), so port upstream diffs by hand and keep our changes. The `skills` step deletes every entry in `~/.agents/skills`, `~/.claude/skills`, `~/.claude-backup/skills`, and `~/.gemini/config/skills` it didn't install, apart from Claude Code's `synced` and dot-entries.

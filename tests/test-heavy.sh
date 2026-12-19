@@ -135,6 +135,59 @@ assert_exit 0 "$HEAVY" -- echo uncapped
 assert_contains "$RUN_OUTPUT" "uncapped"
 unset HEAVY_CGROUP
 
+# heavy status tags slice vs session jobs and counts only in-session reservations against session cap
+mkdir -p "$SANDBOX/sessions-cg"
+echo $((16 * GIB)) > "$SANDBOX/sessions-cg/memory.max"
+printf 'anon %s\nshmem 0\n' $((2 * GIB)) > "$SANDBOX/sessions-cg/memory.stat"
+export HEAVY_SESSIONS_CGROUP="$SANDBOX/sessions-cg"
+stub systemd-run 'while [ "$1" != -- ]; do shift; done; shift; exec "$@"'
+"$HEAVY" --mem 4G --cpus 2 -- sh -c "touch '$marks/slice-up'; while [ ! -e '$marks/scope-done' ]; do sleep 0.1; done" &
+wait_for test -e "$marks/slice-up" || fail "the slice job didn't start"
+status_out="$("$HEAVY" status)"
+assert_contains "$status_out" "Agent sessions: 2.0G of their 16.0G cap (0M reserved in-session)."
+grep -qE '^running[[:space:]]+4\.0G[[:space:]]+2 CPUs[[:space:]]+[0-9]+s[[:space:]]+slice[[:space:]]+sh -c' <<< "$status_out" ||
+    fail "heavy status didn't report the slice job: $status_out"
+grep -qx 'scope=slice' "$HEAVY_DIR"/run/*/job || fail "slice job file didn't record scope=slice"
+stub systemd-run 'exit 1'
+"$HEAVY" --mem 3G --cpus 1 -- sh -c "touch '$marks/sess-up'; while [ ! -e '$marks/scope-done' ]; do sleep 0.1; done" 2> /dev/null &
+wait_for test -e "$marks/sess-up" || fail "the session job didn't start"
+status_out="$("$HEAVY" status)"
+assert_contains "$status_out" "Reserved: 7.0G and 3 CPUs."
+assert_contains "$status_out" "Agent sessions: 2.0G of their 16.0G cap (3.0G reserved in-session)."
+grep -qE '^running[[:space:]]+3\.0G[[:space:]]+1 CPUs[[:space:]]+[0-9]+s[[:space:]]+session[[:space:]]+sh -c' <<< "$status_out" ||
+    fail "heavy status didn't report the session job: $status_out"
+grep -qx 'scope=session' "$HEAVY_DIR"/run/*/job || fail "session job file didn't record scope=session"
+# An older job file with no scope= line counts conservatively as in-session
+mkdir -p "$HEAVY_DIR/run/0000000099"
+printf 'mem=%s\ncpus=1\nsince=%s\ncmd=legacy\n' $((1 * GIB)) "$(date +%s)" > "$HEAVY_DIR/run/0000000099/job"
+date +%s > "$HEAVY_DIR/beat/0000000099"
+status_out="$("$HEAVY" status)"
+assert_contains "$status_out" "Agent sessions: 2.0G of their 16.0G cap (4.0G reserved in-session)."
+rm -rf "$HEAVY_DIR/run/0000000099" "$HEAVY_DIR/beat/0000000099"
+touch "$marks/scope-done"
+wait
+unset HEAVY_SESSIONS_CGROUP
+
+# A slow systemd probe doesn't block a second job that fits beside the first
+# shellcheck disable=SC2016 # expanded when the stub runs
+stub systemd-run '
+case "$*" in
+    *" -- true")
+        if mkdir "'"$marks"'/probe-once" 2> /dev/null; then
+            while [ ! -e "'"$marks"'/probe-go" ]; do sleep 0.1; done
+        fi
+        ;;
+esac
+while [ "$1" != -- ]; do shift; done; shift; exec "$@"
+'
+"$HEAVY" --mem 4G --cpus 2 -- touch "$marks/probed-first" &
+wait_for test -d "$marks/probe-once" || fail "the first job didn't reach the systemd probe"
+"$HEAVY" --mem 4G --cpus 2 -- touch "$marks/during-probe" &
+wait_for test -e "$marks/during-probe" || { touch "$marks/probe-go"; wait; fail "a slow systemd probe blocked a second fitting job"; }
+touch "$marks/probe-go"
+wait
+[ -e "$marks/probed-first" ] || fail "the first job didn't finish after the probe"
+
 # The step, on Ubuntu. systemd holds a slice's cap once reloaded: the share its file gives of RAM.
 units="$SANDBOX/units"
 printf 'MemTotal: %s kB\n' $((64 * 1024 * 1024)) > "$SANDBOX/meminfo"

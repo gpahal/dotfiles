@@ -5,9 +5,9 @@ set -euo pipefail
 # The reviewer hook keeps a Gemini reviewer that code-review's run-reviewer.sh starts in agy's
 # terminal sandbox, and does nothing in other sessions. The manager hook reminds a conversation
 # running the manager skill of its role after compaction.
-# The app is macOS only. agy finds the skills in ~/.agents/skills itself. T3 Code runs agy in a profile of its
-# own, linking ~/.gemini's AGENTS.md and GEMINI.md into it, and signs in there apart from the CLI; the
-# t3-code step turns its Antigravity provider on.
+# The app is macOS only. T3 Code runs agy in a profile of its own, linking ~/.gemini's AGENTS.md,
+# GEMINI.md, and config/skills (populated by the skills step) into it, and signs in there apart from
+# the CLI; the t3-code step turns its Antigravity provider on.
 # Installs casks, and on Ubuntu adds an AppArmor profile so agy's terminal sandbox can make user
 # namespaces, whatever HOME is; test in a macOS VM and an Ubuntu VM.
 

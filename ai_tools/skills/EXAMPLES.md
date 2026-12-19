@@ -105,7 +105,7 @@ Meanwhile, try to get the tests under 30 seconds. Runner only, five attempts.
 Exclude drafts from the filter.
 ```
 
-The manager routes the correction to the inbox worker. It brings decisions back to you as they arise. It runs up to 10 independent jobs at once while memory and disk allow, queues the rest, and tells you when it hits a usage limit. Each worker can run up to three subagents of its own, with up to 25 agents in total. Memory, disk and host limits can lower both counts. Set your own limit in any message. Research runs in your checkout, where it sees uncommitted work, and other jobs get their own worktree. You can switch clients by releasing the role here, then invoking the skill there. The log follows linked worktrees. Worker sessions and permission prompts stay with their original host.
+The manager routes the correction to the inbox worker. It brings decisions back to you as they arise. It runs up to 10 independent jobs at once while memory and disk allow, queues the rest, and tells you when it hits a usage limit. Each worker can run up to three subagents of its own, with up to 25 agents in total. Memory, disk and host limits can lower both counts. Set your own limit in any message. Where user and host isolation rules allow, read-only jobs (such as chat-only research, inspections and read-only reviews) run in your checkout, where they see uncommitted work, while jobs that edit, build or test get their own worktree. Finished workers and clean checkouts can be reused when user rules and the host allow it. You can switch clients by releasing the role here, then invoking the skill there. The log follows linked worktrees. Worker sessions and permission prompts stay with their original host.
 
 ```text
 /manager off

@@ -86,22 +86,12 @@ open_path_result() {
 }
 
 # One New Tab at a time, from the Stream Deck and the hotkeys alike: two at once would each open a
-# tab, then both paste into whichever is in front. mkdir is atomic. A lock whose process is gone,
-# or that got no process ID within a minute, is taken over.
+# tab, then both paste into whichever is in front. The kernel drops the lock when this process ends,
+# however it ends, so none is ever stale and the file stays. perl, since macOS has no flock command:
+# it locks this shell's descriptor 9.
 take_new_tab_lock() {
-    local pid=""
-    if ! mkdir "$NEW_TAB_LOCK" 2> /dev/null; then
-        read -r pid < "$NEW_TAB_LOCK/pid" 2> /dev/null
-        if [ -n "$pid" ]; then
-            ! kill -0 "$pid" 2> /dev/null || return 1
-        elif [ -z "$(find "$NEW_TAB_LOCK" -maxdepth 0 -mmin +1 2> /dev/null)" ]; then
-            return 1
-        fi
-        rm -rf "$NEW_TAB_LOCK"
-        mkdir "$NEW_TAB_LOCK" 2> /dev/null || return 1
-    fi
-    echo "$$" > "$NEW_TAB_LOCK/pid"
-    trap 'rm -rf "$NEW_TAB_LOCK"' EXIT
+    exec 9>> "$NEW_TAB_LOCK" || return 1
+    perl -e 'use Fcntl ":flock"; open my $f, ">>&=", 9 or exit 2; flock $f, LOCK_EX | LOCK_NB or exit 1'
 }
 
 # new_tab_result <target> <new tab's status> <moved, if another app came to the front before the

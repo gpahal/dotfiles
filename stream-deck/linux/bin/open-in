@@ -46,7 +46,7 @@ CLAUDE_SESSIONS="${DOTFILES_CLAUDE_SESSIONS:-${XDG_CONFIG_HOME:-$HOME/.config}/C
 EXPECT_MS=10000
 # Seconds New Tab waits for Chrome in front with no modifiers held; the tests shorten it
 NEW_TAB_WAIT="${DOTFILES_NEW_TAB_WAIT:-10}"
-NEW_TAB_LOCK="${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/dotfiles-new-tab-$UID.lock"
+NEW_TAB_LOCK="${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/dotfiles-new-tab-$UID.flock"
 CALLER="${OPEN_IN_CALLER:-Stream Deck}"
 CALLER_LOG="${OPEN_IN_LOG:-journalctl --user -u dotfiles-stream-deck}"
 FRONT_KIND=window

@@ -96,7 +96,7 @@ Run setup as your own user, not root. On Ubuntu Server, run `bash setup.sh` nami
 The `ubuntu`, `heavy`, `docker`, `ntfy`, and `chrome` steps keep the machine reachable:
 
 - Suspend is off, and a kernel panic reboots after 10 seconds.
-- Agent sessions and [heavy commands](#heavy-commands) each get a share of the memory, so 15% stays free for SSH, the desktop, and system services.
+- Agent sessions and [heavy commands](#heavy-commands) are capped at a share of the memory. `heavy` starts no job beside another unless a tenth of the memory stays free for SSH, the desktop, and system services.
 - When memory still runs out, earlyoom ends the biggest process and your phone gets a push. SSH, Tailscale, tmux, and the T3 Code server go last.
 - When the machine hangs for 10 minutes, the board's watchdog resets it. The step fails if the board has none that the `sp5100_tco` driver knows.
 - `/tmp` is on disk from the next reboot, so its files don't use memory.
@@ -323,15 +323,16 @@ Ubuntu runs a private [ntfy](https://ntfy.sh) server. Tailscale Funnel publishes
 
 `heavy -- <cmd>` runs a command that needs a lot of memory or CPUs, such as a full test suite, a build, or a simulation, so that many at once don't run the machine out of memory. The [user-level instructions](./ai_tools/README.md#user-level-instructions) tell agents to use it.
 
-- **Queue.** Jobs start in the order they came. A job waits while the running ones leave too little of the budget, which is 60% of the memory and every CPU, and says what it's waiting for. `heavy status` lists the jobs running (with `slice` or `session` scope) and waiting, what agent sessions use of their cap (including in-session reservations), and the memory and disk left.
-- **Size.** A job gets a quarter of the budget and a quarter of the CPUs. Ask for more with `--mem 24G` or `--cpus 16`. On Ubuntu `heavy` pins the job to its CPUs, so `nproc` counts only those. On both OSes, `HEAVY_CPUS` caps this repo's test and lint workers and numeric hints such as `CARGO_BUILD_JOBS`. A nested `heavy` shares the reservation and can lower the worker count.
+- **Queue.** Jobs start in the order they came. A job waits while the running ones leave too little of the budget, which is every CPU and 60% of the memory, or 50% on the laptop, and says what it's waiting for. Until it has waited 2 minutes, jobs behind it that fit may start first. While other jobs run, a job also waits until a tenth of the machine's memory would stay free, so OrbStack and Chrome count too. `heavy status` lists the jobs running (with `slice` or `session` scope) and waiting, what agent sessions use of their cap (including in-session reservations), and the memory and disk left.
+- **Size.** A job gets a quarter of the budget and a quarter of the CPUs. Ask for more with `--mem 24G` or `--cpus 16`. `--mem` is the most the job may use. Once a command has run three times, `heavy` reserves only half more than its recent peak, so more jobs fit. On Ubuntu `heavy` pins the job to its CPUs, so `nproc` counts only those. On both OSes, `HEAVY_CPUS` caps this repo's test and lint workers and numeric hints such as `CARGO_BUILD_JOBS`. A nested `heavy` shares the reservation and can lower the worker count.
 - **Capacity.** `heavy --mem 4G --cpus 2 --fits` returns 0 if that job could start now, 1 if it would wait, or 2 for an invalid request. It reserves nothing and respects jobs already waiting.
 - **Measurements.** `heavy --metrics run.json -- just check test` writes a new private file with queue and run times in seconds, CPU and memory reservations, exit status and peak memory in bytes. The peak comes from the kernel or sampled process memory. It is `null` without a measurement. The file omits the command and its output.
-- **Memory.** On Ubuntu the kernel kills a job that uses more memory than it reserved. The job exits with code 137, and `heavy` says to rerun it with a larger `--mem`. Jobs get no swap.
+- **Memory.** On Ubuntu the kernel kills a job that uses more than its `--mem`. The job exits with code 137, and `heavy` says to rerun it with a larger `--mem`. Jobs get no swap.
+- **Leftover jobs.** On Ubuntu a job keeps running, and keeps its reservation, when the session that started it ends. Processes a finished job leaves behind count for the memory they use. Find either with `systemd-cgls --user-unit heavy.slice` and stop it with `systemctl --user stop <its scope>`.
 - **Docker.** Containers share the budget. The `docker` step caps them together at 60% of the memory with no swap, and `heavy` counts what they use before it starts a job.
-- **Agent sessions.** On Ubuntu every session, from T3 Code or from `claude` and `codex` in a terminal, shares 25% of the memory with no swap, and each gets at most 15%. When a command takes a session past that, the kernel kills the command and the session goes on.
-- **Sandboxes.** Inside Codex's sandbox `heavy` queues a job but can't cap it, so it checks the job's memory as on macOS. The job also counts against its session's 15%, and `heavy` says so.
-- **macOS.** macOS can't cap a process's memory, so `heavy` checks its job every 2 seconds and kills it when it uses more than it reserved. A job that grows faster than that can pass its reservation first. Agent sessions have no cap.
+- **Agent sessions.** On Ubuntu every session, from T3 Code or from `claude` and `codex` in a terminal, shares 35% of the memory with no swap, and each gets at most 20%. What sessions use over 25% comes out of `heavy`'s budget. When a command takes a session past that, the kernel kills the command and the session goes on.
+- **Sandboxes.** Inside Codex's sandbox `heavy` queues a job but can't cap it, so it checks the job's memory as on macOS. The job also counts against its session's 20%, and `heavy` says so.
+- **macOS.** macOS can't cap a process's memory, so `heavy` checks its job every 2 seconds and kills it when it uses more than its `--mem`. A job that grows faster than that can pass its limit first. Agent sessions have no cap.
 
 ### tmux
 

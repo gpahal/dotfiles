@@ -147,7 +147,7 @@ t3_code_service_files() {
     "$1" "$DOTFILES_DIR/ai_tools/t3-code/dotfiles.conf" "$T3_CODE_SERVICE_DROP_IN"
 }
 
-T3_CODE_MODEL="claude-opus-5-5"
+T3_CODE_MODEL="claude-opus-5-6"
 T3_CODE_MODEL_NAME="T3 Code's default model (defaultModelSelection.model)"
 T3_CODE_REPLACE_MODEL=false
 T3_CODE_EFFORT="high"

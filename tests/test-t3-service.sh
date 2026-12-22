@@ -217,7 +217,7 @@ answer yes
 assert_exit 0 configure_t3_code_ubuntu
 assert_eq "systemctl --user stop t3code.service
 systemctl --user start t3code.service" "$(grep -E 'systemctl --user (stop|start|restart|daemon-reload)' "$STUB_LOG")" "the restart"
-assert_file_contains "$T3_CODE_SETTINGS" "claude-opus-5-5"
+assert_file_contains "$T3_CODE_SETTINGS" "claude-opus-5-6"
 answer no
 
 # t3 service protect asks for sudo, so it runs only after a yes, and fails the step when

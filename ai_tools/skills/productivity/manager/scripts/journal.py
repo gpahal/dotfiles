@@ -359,6 +359,41 @@ def replay(stream):
     return state, seen, owners
 
 
+RECENT = 20  # Project-wide events a plain read shows
+
+
+def closing(events, jobs):
+    """The IDs of the last event that ended one of the jobs, if any."""
+    ended = [e["id"] for e in events if e["job"] in jobs and e["action"] in ("done", "stop")]
+    return ended[-1:]
+
+
+def current(state):
+    """The events to resume from, without who recorded them. Everything about unfinished jobs, but
+    only the latest note of a queued one, and for each open task its own decisions, its latest note,
+    and how its accepted and latest jobs ended."""
+    events = state["events"]
+    unfinished = {job for job in state["jobs"] if pending(state, job)}
+    keep = {e["id"] for e in events if e["job"] in unfinished
+            and not (e["action"] == "note" and state["jobs"][e["job"]] == "queued")}
+    # By job, so the last one stays
+    keep.update({e["job"]: e["id"] for e in events if e["job"] in unfinished and e["action"] == "note"}.values())
+    for name, task in state["tasks"].items():
+        if "closed" in task:
+            continue
+        own = [e for e in events if e["job"] == name]
+        keep.update(e["id"] for e in own if e["action"] == "decision")
+        keep.update([e["id"] for e in own if e["action"] == "note"][-1:])
+        keep.update(closing(events, {task["result"]}))
+        keep.update(closing(events, set(task["jobs"][-1:])))
+    for key, check in state["computes"].items():
+        if check["consumers"]:
+            keep.update(closing(events, {job for job, k in state["keys"].items() if k == key}))
+    project = [e for e in events if e["job"] == "-" and e["action"] not in ("start", "off", "takeover")]
+    keep.update(e["id"] for e in project[-RECENT:])
+    return [{k: v for k, v in e.items() if k not in ("owner", "conversation")} for e in events if e["id"] in keep]
+
+
 # Every result repeats the role, since a long or compacted conversation can lose the skill's text.
 # Keep evidence for open tasks even after their workers' checkouts are gone.
 def show(state, everything=False):
@@ -372,15 +407,13 @@ def show(state, everything=False):
     if not everything:
         closed = {key for key, task in state["tasks"].items() if "closed" in task}
         state["tasks"] = {key: task for key, task in state["tasks"].items() if key not in closed}
-        linked = {job for task in state["tasks"].values() for job in task["jobs"]}
-        linked.update(job for job, key in state["keys"].items() if state["computes"][key]["consumers"])
         cleaned = {job for job, status in state["jobs"].items() if status == "cleaned"}
         state["jobs"] = {job: status for job, status in state["jobs"].items() if job not in cleaned}
         state["cleaned"] = len(cleaned)
         if "events" in state:
-            hidden = closed | (cleaned - linked)
-            state["events"] = [e for e in state["events"]
-                               if e["job"] not in hidden and e["action"] not in ("start", "off", "takeover")]
+            shown = current(state)
+            state["omitted"] = len(state["events"]) - len(shown)
+            state["events"] = shown
         state["computes"] = {k: c for k, c in state["computes"].items()
                              if c["consumers"] or c["job"] not in cleaned}
     del state["links"], state["keys"], state["targets"]
@@ -459,9 +492,12 @@ def main(args):
     everything = args == ["--all"]
     if everything:
         args = []
+    only = args[1] if len(args) == 2 and args[0] == "--of" else None
+    if only:
+        args = []
     require(not args or len(args) == 6 or (len(args) > 6 and args[4] in ("queue", "batch", "compute"))
             or (len(args) == 7 and args[4] == "claim" and args[6] in ("0", "1", "2", "3")),
-            "Usage: journal.py [--all | OWNER SEQ EVENT ID ACTION DETAIL [TASK ...]]")
+            "Usage: journal.py [--all | --of ID | OWNER SEQ EVENT ID ACTION DETAIL [TASK ...]]")
     stream = journal(bool(args), root)
     if stream is None:
         show(dict(replay([])[0], events=[]))
@@ -499,6 +535,11 @@ def main(args):
                 state["compute_job"] = state["computes"][detail]["job"]
         else:
             state["events"] = list(seen.values())
+    if only:
+        require(only in state["jobs"] or only in state["tasks"], "Unknown job or task")
+        print(json.dumps({"state": state["tasks"].get(only) or state["jobs"][only],
+                          "events": [e for e in state["events"] if e["job"] == only]}))
+        return
     show(state, everything)
 
 

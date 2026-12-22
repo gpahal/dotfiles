@@ -1,8 +1,8 @@
 #!/bin/bash
 
-# heavy: who starts and who waits, what a job gets, a nested heavy that doesn't wait on itself, the
-# scope that caps a job or the watch that kills one over its memory where there's none, and the kill
-# it reports. Then the heavy step, which loads the caps only when the running sessions fit under
+# heavy: who starts and who waits, what a job gets and reserves, a nested heavy that doesn't wait on
+# itself, jobs that start at once or outlive heavy, the scope that caps a job or the watch that kills
+# one over its memory where there's none, and the kill it reports. Then the heavy step, which loads the caps only when the running sessions fit under
 # theirs, and whose shares match docker.slice's and zsh's.
 
 # shellcheck source=lib.sh
@@ -12,7 +12,14 @@ HEAVY="$REPO_DIR/heavy/bin/heavy"
 GIB=1073741824
 # A 60 GiB budget on 8 CPUs, so a job with no flags gets 15 GiB and 2 CPUs
 export HEAVY_DIR="$SANDBOX/heavy" HEAVY_TOTAL_MEM=$((100 * GIB)) HEAVY_TOTAL_CPUS=8 HEAVY_POLL=0.1
-export HEAVY_DOCKER_STAT="$SANDBOX/docker.stat"
+# macOS's budget is a smaller share
+[ "$(/usr/bin/uname -s)" != Darwin ] || HEAVY_TOTAL_MEM=$((120 * GIB))
+export HEAVY_DOCKER_STAT="$SANDBOX/docker.stat" HEAVY_SESSIONS_CGROUP="$SANDBOX/no-sessions"
+export HEAVY_MEMINFO="$SANDBOX/heavy-meminfo"
+free_mem() {
+    echo "MemAvailable: $(($1 * 1024 * 1024)) kB" > "$HEAVY_MEMINFO"
+}
+free_mem 100
 marks="$SANDBOX/marks"
 mkdir "$marks"
 
@@ -48,7 +55,7 @@ assert_contains "$RUN_OUTPUT" "killed this job for memory"
 assert_exit 0 env HEAVY_WATCH=0.2 "$HEAVY" --mem 1G --metrics "$marks/sample" -- sh -c "$use_memory"
 jq -e '.source == "sampled" and .peak_bytes > 0' "$marks/sample" > /dev/null || fail "missing sampled peak"
 
-# Jobs start in the order they asked: the third fits beside the first, but waits behind the second
+# A job that doesn't fit lets those behind it that do pass, but only for its first two minutes
 waiting() {
     [ "$("$HEAVY" status | grep -c '^waiting')" -eq "$1" ]
 }
@@ -61,14 +68,50 @@ assert_exit 0 "$HEAVY" --mem 10G --fits
 assert_exit 1 "$HEAVY" --mem 30G --fits
 "$HEAVY" --mem 30G -- touch "$marks/second" 2> /dev/null &
 wait_for waiting 1 || fail "the second job didn't join the line"
+assert_exit 0 "$HEAVY" --mem 10G --fits
+assert_exit 0 "$HEAVY" --mem 10G -- touch "$marks/third"
+[ -e "$marks/third" ] && [ ! -e "$marks/second" ] || fail "a small job didn't pass one that has no room"
+for job in "$HEAVY_DIR"/queue/*/job; do
+    sed "s/^since=.*/since=$(($(date +%s) - 121))/" "$job" > "$SANDBOX/job" && mv "$SANDBOX/job" "$job"
+done
 assert_exit 1 "$HEAVY" --mem 10G --fits
-"$HEAVY" --mem 10G -- touch "$marks/third" 2> /dev/null &
-wait_for waiting 2 || fail "the third job didn't join the line"
-[ ! -e "$marks/second" ] && [ ! -e "$marks/third" ] || fail "a job started with no room, or out of turn"
+"$HEAVY" --mem 10G -- touch "$marks/fourth" 2> /dev/null &
+wait_for waiting 2 || fail "the fourth job didn't join the line"
+sleep 0.5
+[ ! -e "$marks/second" ] && [ ! -e "$marks/fourth" ] || fail "a job passed one that has waited long enough"
 touch "$marks/release"
 wait
-[ -e "$marks/second" ] && [ -e "$marks/third" ] || fail "the waiting jobs didn't run once there was room"
+[ -e "$marks/second" ] && [ -e "$marks/fourth" ] || fail "the waiting jobs didn't run once there was room"
 assert_contains "$("$HEAVY" status)" "No jobs."
+
+# Beside a running job, one starts only if a tenth of the memory stays free, and what agent sessions
+# hold over their share comes out of the budget. The running job counts for what it hasn't used yet.
+rm -f "$marks/release"
+"$HEAVY" --mem 10G -- sh -c "touch '$marks/beside'; while [ ! -e '$marks/release' ]; do sleep 0.1; done" &
+wait_for test -e "$marks/beside" || fail "the job to start beside didn't start"
+tenth=$((HEAVY_TOTAL_MEM / GIB / 10))
+free_mem $((tenth + 25))
+assert_exit 0 "$HEAVY" --mem 14G --fits
+assert_exit 1 "$HEAVY" --mem 16G --fits
+free_mem 100
+mkdir "$SANDBOX/no-sessions"
+echo "anon $((HEAVY_TOTAL_MEM / 4 + 20 * GIB))" > "$SANDBOX/no-sessions/memory.stat"
+assert_exit 0 "$HEAVY" --mem 30G --fits
+assert_exit 1 "$HEAVY" --mem 31G --fits
+rm -r "$SANDBOX/no-sessions"
+touch "$marks/release"
+wait
+
+# Jobs that ask at once each run once, though Ubuntu's mkdir can succeed for several of them
+real_mkdir="$(command -v mkdir)"
+stub mkdir "case \"\$1\" in -*) exec '$real_mkdir' \"\$@\" ;; esac
+'$real_mkdir' \"\$@\" 2> /dev/null || [ -d \"\$1\" ]"
+for i in 1 2 3 4 5 6 7 8; do
+    "$HEAVY" --mem 1G --cpus 1 -- sh -c "echo ran >> '$marks/at-once-$i'" 2> /dev/null &
+done
+wait
+rm "$STUB_DIR/mkdir"
+assert_eq 8 "$(cat "$marks"/at-once-* | grep -c ran)" "jobs that ran of 8 started at once"
 
 # A job killed while it waits leaves the line
 "$HEAVY" --mem 60G -- sleep 30 2> /dev/null &
@@ -124,6 +167,53 @@ assert_eq "capped" "$RUN_OUTPUT" "a capped job's output"
 assert_file_contains "$STUB_LOG" "systemd-run --user --scope --quiet --collect --slice=heavy.slice -p MemoryMax=$((2 * GIB)) -p MemorySwapMax=0 -p OOMPolicy=continue -- taskset -c 0,1,2 $HEAVY __run"
 assert_eq '3 12345 0 false' "$(jq -r '"\(.cpus) \(.peak_bytes) \(.exit) \(tostring | contains("capped"))"' "$marks/report")" "private job metrics"
 assert_exit 2 "$HEAVY" --metrics "$marks/report" -- true
+
+# After three runs a command reserves half more than its peak, at least 512M, but its cap stays
+cat > "$SANDBOX/learn" <<EOF
+touch "$marks/learning"
+while [ ! -e "$marks/learn-go" ]; do sleep 0.1; done
+EOF
+touch "$marks/learn-go"
+for i in 1 2 3; do
+    assert_exit 0 "$HEAVY" --mem 40G -- sh "$SANDBOX/learn"
+done
+rm "$marks/learn-go" "$marks/learning"
+: > "$STUB_LOG"
+"$HEAVY" --mem 40G -- sh "$SANDBOX/learn" &
+wait_for test -e "$marks/learning" || fail "the command with peaks on record didn't start"
+assert_contains "$("$HEAVY" status)" "Reserved: 512M"
+assert_file_contains "$STUB_LOG" "-p MemoryMax=$((40 * GIB)) "
+assert_exit 0 "$HEAVY" --mem 50G --fits
+touch "$marks/learn-go"
+wait
+
+# A job counts for as long as anything in its scope runs, even once heavy is gone
+export HEAVY_BEAT=0.2 HEAVY_STALE=1
+"$HEAVY" --mem 5G -- sh -c "echo \$\$ > '$marks/outlives'; exec sleep 30" 2> /dev/null &
+outlived=$!
+wait_for test -s "$marks/outlives" || fail "the job to outlive heavy didn't start"
+cp "$marks/outlives" "$HEAVY_CGROUP/cgroup.procs"
+kill -9 "$outlived"
+wait "$outlived" 2> /dev/null || true
+sleep 2.5
+running 1 || fail "a job that outlived heavy stopped counting"
+kill "$(cat "$marks/outlives")"
+: > "$HEAVY_CGROUP/cgroup.procs"
+wait_for running 0 || fail "a job that ended after heavy still counts"
+# What a finished job leaves running stays listed for its memory, but holds no CPUs
+sleep 30 &
+left=$!
+echo "$left" > "$HEAVY_CGROUP/cgroup.procs"
+assert_exit 0 "$HEAVY" --mem 5G --cpus 8 -- true
+assert_contains "$RUN_OUTPUT" "left processes running"
+sleep 1.5
+assert_contains "$("$HEAVY" status)" "left running by: true"
+assert_exit 0 "$HEAVY" --mem 60G --cpus 8 --fits
+kill "$left"
+: > "$HEAVY_CGROUP/cgroup.procs"
+wait_for running 0 || fail "what a job left running still counts once it ended"
+unset HEAVY_BEAT HEAVY_STALE
+
 printf 'low 0\noom 3\noom_kill 2\n' > "$SANDBOX/cgroup/memory.events"
 # shellcheck disable=SC2016 # expanded by the job's shell
 assert_exit 137 "$HEAVY" --mem 2G -- sh -c 'kill -9 $$'
@@ -166,7 +256,7 @@ assert_contains "$status_out" "Agent sessions: 2.0G of their 16.0G cap (4.0G res
 rm -rf "$HEAVY_DIR/run/0000000099" "$HEAVY_DIR/beat/0000000099"
 touch "$marks/scope-done"
 wait
-unset HEAVY_SESSIONS_CGROUP
+export HEAVY_SESSIONS_CGROUP="$SANDBOX/no-sessions"
 
 # A slow systemd probe doesn't block a second job that fits beside the first
 # shellcheck disable=SC2016 # expanded when the stub runs
@@ -222,17 +312,17 @@ CGROUP_ROOT="$SANDBOX/cgroup"
 # Sessions that hold more than the cap would be killed as it loads, so the step stops before any
 # change. What they hold in file cache doesn't count: the kernel takes that back.
 mkdir -p "$CGROUP_ROOT/sessions"
-printf '%s\n' "anon $((15 * 1024 * 1024 * 1024))" "file $((40 * 1024 * 1024 * 1024))" "shmem 0" > "$CGROUP_ROOT/sessions/memory.stat"
+printf '%s\n' "anon $((21 * 1024 * 1024 * 1024))" "file $((40 * 1024 * 1024 * 1024))" "shmem 0" > "$CGROUP_ROOT/sessions/memory.stat"
 assert_exit 1 main
-assert_contains "$RUN_OUTPUT" "Agent sessions hold 15.0 GiB of memory now, and this step caps them at 16.0 GiB"
+assert_contains "$RUN_OUTPUT" "Agent sessions hold 21.0 GiB of memory now, and this step caps them at 22.3 GiB"
 [ ! -e "$HOME/.local/bin/heavy" ] || fail "the step copied heavy before stopping"
 assert_file_not_contains "$STUB_LOG" "daemon-reload"
 # So does one session over its own cap, though all of them fit
 session="$CGROUP_ROOT/sessions/agents/t3code-claude-1.scope"
 mkdir -p "$session"
-printf '%s\n' "anon $((10 * 1024 * 1024 * 1024))" "shmem 0" | tee "$session/memory.stat" > "$CGROUP_ROOT/sessions/memory.stat"
+printf '%s\n' "anon $((12 * 1024 * 1024 * 1024))" "shmem 0" | tee "$session/memory.stat" > "$CGROUP_ROOT/sessions/memory.stat"
 assert_exit 1 main
-assert_contains "$RUN_OUTPUT" "t3code-claude-1.scope holds 10.0 GiB of memory now"
+assert_contains "$RUN_OUTPUT" "t3code-claude-1.scope holds 12.0 GiB of memory now"
 assert_file_not_contains "$STUB_LOG" "daemon-reload"
 printf '%s\n' "anon $((1024 * 1024 * 1024))" "file $((40 * 1024 * 1024 * 1024))" "shmem 0" > "$session/memory.stat"
 printf '%s\n' "anon $((2 * 1024 * 1024 * 1024))" "file $((40 * 1024 * 1024 * 1024))" "shmem 0" > "$CGROUP_ROOT/sessions/memory.stat"

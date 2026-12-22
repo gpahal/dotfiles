@@ -60,7 +60,7 @@ Desktop notifications work in Ghostty, iTerm2, and kitty, inside tmux too. Elsew
 - **Model (script).** `opus`, the latest Opus, at high effort. Your own model or effort is kept.
 - **Trusted folders (script).** `~/Dev` and each git repo in it, as `~/Dev/<repo>` or `~/Dev/<group>/<repo>`, in both accounts, so Claude Code doesn't ask to trust them. Trusting a folder doesn't cover the repos inside it, so after you clone one, re-run `bash setup.sh claude-code codex`. Until then, `--status` shows it missing.
 - **Interface (script).** Fullscreen TUI, normal key bindings.
-- **Status line (script).** [`claude-code/statusline.sh`](./claude-code/statusline.sh): `Opus 5.5 · high · ctx 43% · 5h 24% · main`.
+- **Status line (script).** [`claude-code/statusline.sh`](./claude-code/statusline.sh): `Opus 5.6 · high · ctx 43% · 5h 24% · main`.
 - **Subagents (script).** [`claude-code/subagent-hook.sh`](./claude-code/subagent-hook.sh) starts a Fable session's subagents on Opus. Under any other model they run on that model. Either way they run at the session's effort, not Claude Code's `medium`, unless the agent names a model or effort. Forks keep the session's model and effort. Auto mode still checks what these subagents do, but not their start.
 - **Worktrees (script).** [`claude-code/worktree-hook.sh`](./claude-code/worktree-hook.sh) puts `--worktree`, subagent, and background session worktrees under `~/.worktrees` with [`git wt`](../README.md#git), and removes clean, merged subagent worktrees when a session ends, but not on `/clear`. It copies the ignored paths `.worktreeinclude` lists; name an ignored directory, not a file inside one.
 - **Manager hook (script).** After compaction or a resume, [`role-hook.py`](./skills/productivity/manager/scripts/role-hook.py) reminds a conversation running the [manager](./skills/productivity/manager/SKILL.md) skill of its role. Other conversations get nothing.
@@ -116,7 +116,7 @@ Google's [Antigravity](https://antigravity.google/) runs on your Google AI subsc
 ### Settings
 
 - **Defaults.** `agy` starts in auto mode, which runs commands in its sandbox and asks before risky ones outside it. The script leaves the mode at `agy`'s default, since `agy` drops a setting equal to its default.
-- **Model (script).** Gemini 4 Neon at high effort. Your own model is kept.
+- **Model (script).** Gemini Neon at high effort. Your own model is kept.
 - **Settings (script).** In `~/.gemini/antigravity-cli/settings.json`: notifications on, feedback surveys off, context and quota usage around the prompt, and `~/Dev` and its git repos trusted, as for [Claude Code](#settings). Entries you add stay.
 - **Instructions and skills.** `agy` reads [`~/.gemini/AGENTS.md`](#user-level-instructions) and the skills in `~/.gemini/config/skills` (and `~/.agents/skills`).
 - **Sandbox (script).** On Ubuntu, AppArmor stops programs making the user namespaces `agy`'s sandbox needs, so without help auto mode is off and the [code review council's](./skills/engineering/code-review/references/council.md) Gemini member can't run. The script adds the profile `/etc/apparmor.d/antigravity-cli`, which lets `agy`'s binary alone make them.
@@ -146,8 +146,8 @@ The phone app reaches the laptop through **T3 Connect**, which needs the laptop 
 
 Merged into `~/.t3/userdata/settings.json` and `client-settings.json` **(script)**:
 
-- New threads use Claude Opus 5.5 at high effort, in auto mode, each in a worktree under `~/.t3/worktrees`. Your own model or effort is kept.
-- T3 Code has no setting for each provider's default model. A new **Codex** thread starts on T3 Code's own default, so pick GPT-6.2 Sol at high effort once and T3 Code remembers it. A new **Antigravity** thread starts on `agy`'s default model, which is Gemini 4 Neon at high effort.
+- New threads use Claude Opus 5.6 at high effort, in auto mode, each in a worktree under `~/.t3/worktrees`. Your own model or effort is kept.
+- T3 Code has no setting for each provider's default model. A new **Codex** thread starts on T3 Code's own default, so pick GPT-6.2 Sol at high effort once and T3 Code remembers it. A new **Antigravity** thread starts on `agy`'s default model, which is Gemini Neon at high effort.
 - A **Claude Backup** provider runs Claude Code on the backup account's `~/.claude-backup`, beside T3 Code's own **Claude**, which uses `~/.claude`. `claude-use` picks which one new threads use; see [Two accounts](#two-accounts).
 - The **Antigravity** provider is on, unless you turn it off. T3 Code runs `agy` in a profile of its own, linking your `~/.gemini/AGENTS.md`, `~/.gemini/GEMINI.md`, and `~/.gemini/config/skills` into it, and signs in to Antigravity in **Settings**, apart from `agy`.
 - Worktree setup actions that existed when the script ran block the agent; a later one needs `"async": false`.
@@ -196,7 +196,7 @@ Notifications travel over SSH to Ghostty on the laptop. The script sets Claude C
 One T3 Code server runs as a service, so the laptop and phone share it. Never start a second one on the same data.
 
 - **Service (script).** The `t3` CLI and a service on loopback port 3773, started at boot, telemetry off. `systemctl --user status t3code`; log in `~/.t3/userdata/logs/boot-service.log`.
-- **Memory (script).** The script runs `t3 service protect --yes` after asking, since the command needs sudo. The command reserves memory for the server, SSH, and Tailscale, and has the out-of-memory killer pick agents first. `t3 service status` shows it, and `t3 service protect --undo` removes it. Agents share 25% of the memory with `claude` and `codex` sessions from a terminal; see [Heavy commands](../README.md#heavy-commands).
+- **Memory (script).** The script runs `t3 service protect --yes` after asking, since the command needs sudo. The command reserves memory for the server, SSH, and Tailscale, and has the out-of-memory killer pick agents first. `t3 service status` shows it, and `t3 service protect --undo` removes it. Agents share 35% of the memory with `claude` and `codex` sessions from a terminal; see [Heavy commands](../README.md#heavy-commands).
 - While another server runs, such as the desktop app's own before the script turns it off, the script leaves the service and its settings alone, and `--status` reports it. Stop it or quit T3 Code, then re-run.
 - The service and the desktop app get the same [app settings](#app-settings), and the script asks before restarting the service.
 - Agents get the `docker` group after the first reboot. It's root-equivalent.

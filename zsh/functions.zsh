@@ -116,7 +116,7 @@ scratch() {
 # goes first, so the CLI still starts where the manager can't be reached.
 _agent_session() {
     local scope=(systemd-run --user --scope --quiet --collect --slice=app-t3code-terminal.slice
-        -p OOMPolicy=continue -p MemoryMax=15% -p MemorySwapMax=0 --)
+        -p OOMPolicy=continue -p MemoryMax=20% -p MemorySwapMax=0 --)
     if (( $+commands[systemd-run] )) && $scope true &>/dev/null; then
         $scope "$@"
     else

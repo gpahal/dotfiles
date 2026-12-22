@@ -112,5 +112,9 @@ mkdir -p "$HOME/.local/state/pr-wait/o__r__7.lock"
 echo "$$" > "$HOME/.local/state/pr-wait/o__r__7.lock/pid"
 assert_exit 2 wait_pr
 assert_contains "$RUN_OUTPUT" "already watches o/r#7"
+# So does one that just started and hasn't written its pid
+rm "$HOME/.local/state/pr-wait/o__r__7.lock/pid"
+assert_exit 2 wait_pr
+assert_contains "$RUN_OUTPUT" "another pr-wait is starting"
 
 test_done

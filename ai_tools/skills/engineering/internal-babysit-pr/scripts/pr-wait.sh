@@ -84,13 +84,20 @@ err="$(gh pr view "$num" -R "$repo" --json number 2>&1 > /dev/null)" ||
 state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/pr-wait"
 lock="$state_dir/${repo//\//__}__$num.lock"
 mkdir -p "$state_dir" || die "cannot create $state_dir"
-if ! mkdir "$lock" 2> /dev/null; then
+# Not mkdir(1): Ubuntu's, from uutils, can succeed for two at once
+make_lock() {
+    perl -e 'mkdir $ARGV[0] or exit 1' "$lock"
+}
+if ! make_lock; then
     other="$(cat "$lock/pid" 2> /dev/null)"
     if [ -n "$other" ] && kill -0 "$other" 2> /dev/null; then
         die "pid $other already watches $repo#$num, so this watcher exits. If no events reach you from it, run kill $other and start again."
     fi
+    # One that just started hasn't written its PID yet
+    [ -n "$other" ] || [ ! -d "$lock" ] || [ -n "$(find "$lock" -maxdepth 0 -mmin +1 2> /dev/null)" ] ||
+        die "another pr-wait is starting on $repo#$num, so this watcher exits. If none is, start again in 2 minutes."
     rm -rf "$lock"
-    mkdir "$lock" 2> /dev/null || die "cannot lock $repo#$num at $lock"
+    make_lock || die "cannot lock $repo#$num at $lock"
 fi
 echo "$$" > "$lock/pid"
 trap 'rm -rf "$lock"' EXIT

@@ -7,6 +7,5 @@ Description=Jobs run through heavy
 MemoryMax=60%
 # Over the cap means a quick kill, not swapping until the machine stalls
 MemorySwapMax=0
-# Below the desktop when CPUs or the disk are short
+# Below the desktop when CPUs are short
 CPUWeight=50
-IOWeight=50

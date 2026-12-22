@@ -10,34 +10,54 @@ set -euo pipefail
 #   heavy [--mem <size>] [--cpus <n>] --fits
 #                    exit 0 if it could start now, 1 if it would wait, 2 on invalid input
 #
-#   --mem <size>     memory to reserve, such as 24G or 512M (default: a quarter of the budget)
+#   --mem <size>     most memory it may use, such as 24G or 512M (default: a quarter of the budget)
 #   --cpus <n>       CPUs to reserve (default: a quarter of the machine's)
 #   --metrics <file> write timing, peak bytes, reservation and exit status to a new JSON file
 #
-# The budget is HEAVY_BUDGET_PERCENT of RAM, less what Docker's containers use, and every CPU. Jobs
-# start in the order they asked. A job is pinned to its CPUs where taskset exists, so nproc and the
-# tools that read it size their workers to the reservation; elsewhere it gets the worker-count
-# variables below. On Linux it runs in a systemd scope in heavy.slice capped at its memory, with no
-# swap, so the kernel kills what goes over. Where systemd can't be reached, as in Codex's sandbox
-# and on macOS, heavy instead adds up the job's memory every WATCH seconds and kills a job that's
-# over. A job can pass its reservation between two looks, and one whose processes ps can't list
-# isn't watched.
+# The budget is HEAVY_BUDGET_PERCENT of RAM (MAC_BUDGET_PERCENT on macOS) and every CPU, less what
+# Docker's containers use and what agent sessions use over SESSIONS_SHARE_PERCENT. A job also waits
+# while starting it would leave less than FREE_PERCENT of RAM available, unless no other job runs.
+# A job is pinned to its CPUs where taskset exists, so nproc and the tools that read it size their
+# workers to the reservation; elsewhere it gets the worker-count variables below. On Linux it runs
+# in a systemd scope in heavy.slice capped at its --mem, with no swap, so the kernel kills what goes
+# over. Where systemd can't be reached, as in Codex's sandbox and on macOS, heavy instead adds up
+# the job's memory every WATCH seconds and kills a job that's over. A job can pass its --mem between
+# two looks, and one whose processes ps can't list isn't watched.
 # Nested jobs share the outer reservation and can reduce their worker counts.
 #
-# A job is a directory in $HEAVY_DIR/queue, moved to run/ when it starts, named by a number one
-# above every job's there, which mkdir makes unique. So names sort in arrival order, and with no
-# lock only the oldest waiting job may start. Each job writes the time to beat/<name> every BEAT
-# seconds, and a job whose beat is STALE seconds old is dropped as dead, which a PID can't tell
-# across sandboxes' PID namespaces. /tmp, since it's the one directory every sandbox on the
-# machine shares.
+# A job reserves its --mem until its command has LEARN_RUNS peaks on record, then half more than the
+# highest of the last LEARN_KEEP, up to its --mem, which stays the cap. While it runs it counts for
+# what it uses, once that's more. Peaks are in $HEAVY_DIR/peaks, by the command without its paths
+# and numbers.
+#
+# A job is a directory in $HEAVY_DIR/queue, moved to run/ when it starts, named by a number above
+# every earlier job's, so names sort in arrival order. Only the job that creates the owner file in
+# it has the number: Ubuntu's mkdir, from uutils, can succeed for two at once, and bash's noclobber
+# can't. num/ keeps the highest number that left the queue, so none is used twice. With no lock, only
+# the oldest waiting job starts jobs: itself, and those behind it that fit. When one doesn't fit,
+# the ones behind it may pass until it has waited PASS seconds.
+# Each job writes the time to beat/<name> every BEAT seconds, from inside its scope once it runs, so
+# it counts for as long as it runs, even after the session that started it is gone. A job whose beat
+# is STALE seconds old is dropped as dead, which a PID can't tell across sandboxes' PID namespaces.
+# macOS has none, and sleeps, which stops every beat, so there the PID must be gone too. /tmp, since
+# it's the one directory every sandbox on the machine shares.
 #
 # HEAVY_DIR, HEAVY_TOTAL_MEM (bytes), HEAVY_TOTAL_CPUS, HEAVY_SLICE, HEAVY_DOCKER_STAT, HEAVY_CGROUP,
-# HEAVY_SESSIONS_CGROUP, HEAVY_MEMINFO, HEAVY_POLL and HEAVY_WATCH (seconds) are for the tests.
+# HEAVY_SESSIONS_CGROUP, HEAVY_MEMINFO, HEAVY_POLL, HEAVY_WATCH, HEAVY_BEAT and HEAVY_STALE (seconds)
+# are for the tests.
 
 # heavy.slice's MemoryMax and docker.slice's are the same share
 HEAVY_BUDGET_PERCENT=60
-BEAT=5
-STALE=20
+# Nothing there caps Docker's VM or agent sessions
+MAC_BUDGET_PERCENT=50
+SESSIONS_SHARE_PERCENT=25
+FREE_PERCENT=10
+PASS=120
+LEARN_RUNS=3
+LEARN_KEEP=10
+LEARN_MIN=536870912
+BEAT="${HEAVY_BEAT:-5}"
+STALE="${HEAVY_STALE:-20}"
 POLL="${HEAVY_POLL:-0.2}"
 WATCH="${HEAVY_WATCH:-2}"
 DIR="${HEAVY_DIR:-/tmp/heavy-$(id -u)}"
@@ -127,24 +147,44 @@ now() {
     date +%s
 }
 
-# read_job <job dir>: sets JOB_MEM, JOB_CPUS, JOB_SINCE, JOB_CPULIST, JOB_SCOPE and JOB_CMD from its
-# job file; fails for a job that hasn't written one yet. No forks, since every waiting job reads
-# them all.
+# read_job <job dir>: sets JOB_MEM (its cap), JOB_RESERVE, JOB_USED, JOB_CPUS, JOB_SINCE,
+# JOB_CPULIST, JOB_SCOPE, JOB_PID and JOB_CMD from its files; fails for a job that hasn't written one
+# yet. No forks, since the oldest waiting job reads them all on every poll.
 read_job() {
     local key value
-    JOB_MEM="" JOB_CPUS="" JOB_SINCE=0 JOB_CPULIST="" JOB_SCOPE="" JOB_CMD=""
+    JOB_MEM="" JOB_RESERVE="" JOB_USED="" JOB_PID="" JOB_CPUS="" JOB_SINCE=0 JOB_CPULIST="" JOB_SCOPE="" JOB_CMD=""
     [ -r "$1/job" ] || return 1
     while IFS='=' read -r key value; do
         case "$key" in
             mem) JOB_MEM="$value" ;;
+            reserve) JOB_RESERVE="$value" ;;
+            pid) JOB_PID="$value" ;;
             cpus) JOB_CPUS="$value" ;;
             since) JOB_SINCE="$value" ;;
             cpulist) JOB_CPULIST="$value" ;;
             scope) JOB_SCOPE="$value" ;;
             cmd) JOB_CMD="$value" ;;
         esac
-    done < "$1/job"
-    [ -n "$JOB_MEM" ] && [ -n "$JOB_CPUS" ]
+    done 2>/dev/null < "$1/job" || return 1
+    [ -n "$JOB_MEM" ] && [ -n "$JOB_CPUS" ] || return 1
+    { read -r JOB_USED < "$1/used"; } 2>/dev/null || true
+    case "$JOB_USED" in '' | *[!0-9]*) JOB_USED=0 ;; esac
+    JOB_RESERVE="${JOB_RESERVE:-$JOB_MEM}"
+    [ "$JOB_USED" -le "$JOB_RESERVE" ] || JOB_RESERVE="$JOB_USED"
+}
+
+# retire <name>: records that the number left the queue. Always before it does, so whoever takes
+# the freed number sees it.
+retire() {
+    mkdir "$DIR/num/$1" 2>/dev/null || true
+}
+
+# The job's process still exists, on macOS, where every caller sees the same PIDs. One it may not
+# signal exists too.
+pid_alive() {
+    local error
+    [[ "$OSTYPE" == darwin* ]] && [ -n "$1" ] || return 1
+    error="$(LC_ALL=C kill -0 "$1" 2>&1)" || [[ "$error" != *"No such process"* ]]
 }
 
 # Removes the jobs whose beat stopped. A job killed before its first beat has none, so it goes
@@ -159,23 +199,59 @@ reap() {
         { read -r beat < "$DIR/beat/$name"; } 2>/dev/null || true
         case "$beat" in
             '' | *[!0-9]*) [ -n "$(find "$entry" -maxdepth 0 -mmin +1 2>/dev/null)" ] || continue ;;
-            *) [ $((t - beat)) -gt "$STALE" ] || continue ;;
+            *)
+                [ $((t - beat)) -gt "$STALE" ] || continue
+                ! read_job "$entry" || ! pid_alive "$JOB_PID" || continue
+                ;;
         esac
+        retire "$name"
         rm -rf "$entry" "$DIR/beat/$name"
     done
 }
 
-# Sets RUN_MEM, RUN_CPUS, RUN_COUNT and RUN_CPULIST (space-separated, with a space at each end)
+# Sets RUN_MEM, RUN_CPUS, RUN_COUNT, RUN_CPULIST (space-separated, with a space at each end), and
+# RUN_GROWTH, what the running jobs have reserved but don't use yet
 running() {
     local entry
-    RUN_MEM=0 RUN_CPUS=0 RUN_COUNT=0 RUN_CPULIST=" "
+    RUN_MEM=0 RUN_CPUS=0 RUN_COUNT=0 RUN_GROWTH=0 RUN_CPULIST=" "
     for entry in "$DIR"/run/*; do
         read_job "$entry" || continue
-        RUN_COUNT=$((RUN_COUNT + 1))
-        RUN_MEM=$((RUN_MEM + JOB_MEM))
-        RUN_CPUS=$((RUN_CPUS + JOB_CPUS))
-        RUN_CPULIST="$RUN_CPULIST${JOB_CPULIST//,/ } "
+        count_job "$JOB_RESERVE" "$JOB_CPUS" "$JOB_CPULIST" $((JOB_RESERVE - JOB_USED))
     done
+}
+
+# count_job <reserve> <cpus> <cpulist> <growth>: adds a job to what running() found
+count_job() {
+    # Not what a finished job left running, which has no CPUs
+    [ "$2" -eq 0 ] || RUN_COUNT=$((RUN_COUNT + 1))
+    RUN_MEM=$((RUN_MEM + $1))
+    RUN_CPUS=$((RUN_CPUS + $2))
+    RUN_CPULIST="$RUN_CPULIST${3//,/ } "
+    RUN_GROWTH=$((RUN_GROWTH + $4))
+}
+
+# Sets ROOM, the budget less what Docker and agent sessions take of it, and FREE, the memory heavy's
+# jobs may still take from the machine, empty when it can't tell
+measure_room() {
+    local over
+    over=$(($(held "$SESSIONS_CGROUP/memory.stat") - TOTAL_MEM * SESSIONS_SHARE_PERCENT / 100))
+    [ "$over" -gt 0 ] || over=0
+    ROOM=$((BUDGET - $(docker_mem) - over))
+    FREE="$(available_mem)"
+    [ -z "$FREE" ] || FREE=$((FREE - TOTAL_MEM * FREE_PERCENT / 100))
+}
+
+# has_room <reserve> <cpus>: a job could start beside the ones counted. Sets FIT_CPULIST. Needs
+# measure_room. A job alone starts whatever else fills the machine, or it might wait forever, unless
+# that's Docker, which shares its budget.
+has_room() {
+    if [ "$RUN_COUNT" -eq 0 ]; then
+        [ "$1" -le $((BUDGET - $(docker_mem))) ] || return 1
+    else
+        [ $((RUN_MEM + $1)) -le "$ROOM" ] || return 1
+        [ -z "$FREE" ] || [ $((RUN_GROWTH + $1)) -le "$FREE" ] || return 1
+    fi
+    FIT_CPULIST="$(free_cpus "$2")"
 }
 
 # Sets QUEUE_HEAD to the oldest waiting job's name; names sort in arrival order
@@ -199,23 +275,108 @@ queue_position() {
     echo "$ahead"
 }
 
-# Joins the line: sets NAME to a new job directory in queue/, one above the highest there or
-# running. mkdir fails for all but one of the jobs that pick the same number, and the rest pick
-# again.
+# Joins the line: sets NAME to a new job directory in queue/, one above every number in use or
+# retired. Of the jobs that pick the same number, one creates the owner file and the rest pick again.
+# So does a job whose number was retired since it looked.
 enqueue() {
-    local entry last
+    local entry last top name
     while :; do
         last=0
-        for entry in "$DIR"/queue/* "$DIR"/run/*; do
+        for entry in "$DIR"/num/* "$DIR"/queue/* "$DIR"/run/*; do
             [ -d "$entry" ] || continue
             entry="${entry##*/}"
             [ "$((10#$entry))" -le "$last" ] || last="$((10#$entry))"
         done
-        NAME="$(printf '%010d' $((last + 1)))"
-        ! mkdir "$DIR/queue/$NAME" 2>/dev/null || break
+        name="$(printf '%010d' $((last + 1)))"
+        mkdir "$DIR/queue/$name" 2>/dev/null || continue
+        (set -C && : > "$DIR/queue/$name/owner") 2>/dev/null || continue
+        top=0
+        for entry in "$DIR"/num/*; do
+            [ -d "$entry" ] || continue
+            [ "$((10#${entry##*/}))" -le "$top" ] || top="$((10#${entry##*/}))"
+        done
+        # Only those below the highest retired number, which has to stay
+        for entry in "$DIR"/num/*; do
+            [ ! -d "$entry" ] || [ "$((10#${entry##*/}))" -ge "$top" ] || rmdir "$entry" 2>/dev/null || true
+        done
+        [ "$top" -gt "$last" ] || break
+        rm -f "$DIR/queue/$name/owner"
+        rmdir "$DIR/queue/$name" 2>/dev/null || true
     done
+    # Only once it's this job's, since the exit trap removes what it names
+    NAME="$name"
     now > "$DIR/beat/$NAME"
-    printf 'mem=%s\ncpus=%s\nsince=%s\ncmd=%s\n' "$mem" "$cpus" "$(now)" "$CMD" > "$DIR/queue/$NAME/job"
+    printf 'mem=%s\nreserve=%s\ncpus=%s\nsince=%s\npid=%s\ncmd=%s\n' "$mem" "$reserve" "$cpus" "$(now)" $$ "$CMD" \
+        > "$DIR/queue/$NAME/job.tmp"
+    mv "$DIR/queue/$NAME/job.tmp" "$DIR/queue/$NAME/job"
+}
+
+# start_job <name> <cpulist>: moves a waiting job to run/, where it finds itself. Fails for one that
+# left the line.
+start_job() {
+    { printf 'cpulist=%s\nscope=session\n' "$2" >> "$DIR/queue/$1/job"; } 2>/dev/null || return 1
+    retire "$1"
+    mv "$DIR/queue/$1" "$DIR/run/$1" 2>/dev/null
+}
+
+# Starts every waiting job that may start now, for the oldest one to call. Itself last, since
+# another job is the oldest from then on.
+schedule() {
+    local entry name own="" blocked="" t
+    t="$(now)"
+    running
+    measure_room
+    for entry in "$DIR"/queue/*; do
+        # Dropped as dead after a long stall, so another job is the oldest
+        [ -d "$DIR/queue/$NAME" ] || return 0
+        read_job "$entry" || continue
+        name="${entry##*/}"
+        [ -z "$blocked" ] || [ $((t - blocked)) -le "$PASS" ] || break
+        if has_room "$JOB_RESERVE" "$JOB_CPUS"; then
+            if [ "$name" == "$NAME" ]; then
+                own="$FIT_CPULIST"
+            else
+                start_job "$name" "$FIT_CPULIST" || continue
+            fi
+            count_job "$JOB_RESERVE" "$JOB_CPUS" "$FIT_CPULIST" "$JOB_RESERVE"
+        elif [ -z "$blocked" ]; then
+            blocked="$JOB_SINCE"
+        fi
+    done
+    [ -z "$own" ] || start_job "$NAME" "$own" || true
+}
+
+# Sets KEY to the file name of the command's peaks. Worktrees and test numbers differ between runs
+# of the same thing.
+learn_key() {
+    KEY="$(printf '%s' "$CMD" | LC_ALL=C sed -E 's#[^[:space:]]*/##g; s/[0-9a-fA-F]{8,}//g; s/[0-9]+//g' |
+        LC_ALL=C cut -c 1-60 | cksum | tr ' ' -)"
+}
+
+# learned <mem>: prints what to reserve for a job capped at that
+learned() {
+    { tail -n "$LEARN_KEEP" "$DIR/peaks/$KEY" 2>/dev/null || true; } |
+        awk -v cap="$1" -v runs="$LEARN_RUNS" -v min="$LEARN_MIN" '
+            /^[0-9]+$/ { n++; if ($1 > max) max = $1 }
+            END {
+                want = max * 1.5
+                if (want < min) want = min
+                printf "%.0f\n", (n < runs || want > cap) ? cap : want
+            }'
+}
+
+# learn <key> <peak> <status> <name>: records a peak. A run that failed early says little, so it
+# counts only when it used more than the job reserved.
+learn() {
+    local file="$DIR/peaks/$1" name="$4" lines
+    case "$2" in '' | *[!0-9]*) return 0 ;; esac
+    if [ "$3" -ne 0 ]; then
+        [ "$2" -gt "$(sed -n 's/^reserve=//p' "$DIR/run/$name/job")" ] || return 0
+    fi
+    echo "$2" >> "$file"
+    lines="$(wc -l < "$file")"
+    [ "$lines" -le $((LEARN_KEEP * 3)) ] ||
+        { tail -n "$LEARN_KEEP" "$file" > "$file.$name" && mv "$file.$name" "$file"; }
 }
 
 # free_cpus <n>: prints the n lowest CPUs no running job holds, comma-separated; fails when fewer
@@ -250,26 +411,31 @@ show_room() {
 }
 
 show_status() {
-    local entry t printed=false scope_tag line
+    local entry t printed=false scope_tag line limit
     local run_lines=() queue_lines=()
     [ ! -d "$DIR" ] || reap
     t="$(now)"
     RUN_MEM=0 RUN_SESSION_MEM=0 RUN_CPUS=0
     for entry in "$DIR"/run/*; do
         read_job "$entry" || continue
-        RUN_MEM=$((RUN_MEM + JOB_MEM))
+        RUN_MEM=$((RUN_MEM + JOB_RESERVE))
         scope_tag="${JOB_SCOPE:-session}"
-        [ "$scope_tag" == slice ] || RUN_SESSION_MEM=$((RUN_SESSION_MEM + JOB_MEM))
+        [ "$scope_tag" == slice ] || RUN_SESSION_MEM=$((RUN_SESSION_MEM + JOB_RESERVE))
+        limit=""
+        [ "$JOB_RESERVE" -eq "$JOB_MEM" ] || limit=" (up to $(human "$JOB_MEM"))"
         RUN_CPUS=$((RUN_CPUS + JOB_CPUS))
         run_lines+=("$(printf '%-8s %6s %3s CPUs %5ss  %-7s  %s' running \
-            "$(human "$JOB_MEM")" "$JOB_CPUS" "$((t - JOB_SINCE))" "$scope_tag" "$JOB_CMD")")
+            "$(human "$JOB_RESERVE")" "$JOB_CPUS" "$((t - JOB_SINCE))" "$scope_tag" "$JOB_CMD$limit")")
     done
     for entry in "$DIR"/queue/*; do
         read_job "$entry" || continue
         queue_lines+=("$(printf '%-8s %6s %3s CPUs %5ss  %-7s  %s' waiting \
-            "$(human "$JOB_MEM")" "$JOB_CPUS" "$((t - JOB_SINCE))" - "$JOB_CMD")")
+            "$(human "$JOB_RESERVE")" "$JOB_CPUS" "$((t - JOB_SINCE))" - "$JOB_CMD")")
     done
     echo "Budget: $(human "$BUDGET") and $TOTAL_CPUS CPUs. Reserved: $(human "$RUN_MEM") and $RUN_CPUS CPUs. Docker's containers: $(human "$(docker_mem)")."
+    measure_room
+    line=$((BUDGET - $(docker_mem) - ROOM))
+    [ "$line" -le 0 ] || echo "Agent sessions take $(human "$line") of the budget."
     show_room
     for line in ${run_lines[@]+"${run_lines[@]}"} ${queue_lines[@]+"${queue_lines[@]}"}; do
         printed=true
@@ -301,6 +467,11 @@ own_cgroup() {
     [ -z "$path" ] || echo "/sys/fs/cgroup$path"
 }
 
+# write_used <name> <bytes>: for the jobs that count what this one uses
+write_used() {
+    { echo "$2" > "$DIR/run/$1/used.tmp" && mv "$DIR/run/$1/used.tmp" "$DIR/run/$1/used"; } 2>/dev/null || true
+}
+
 # watch_mem <name> <mem>: kills the job, every process under this one, once they use more than its
 # reservation, and leaves what they used in run/<name>/over. Memory they share counts for each.
 watch_mem() {
@@ -324,7 +495,8 @@ watch_mem() {
                 printf "%.0f%s\n", sum * 1024, pids
             }')
         used="${3:-0}"
-        if [ -n "$metrics" ] && [ "$used" -gt "$peak" ]; then
+        write_used "$1" "$used"
+        if [ "$used" -gt "$peak" ]; then
             peak="$used"
             echo "$peak" > "$DIR/run/$1/peak.tmp" && mv "$DIR/run/$1/peak.tmp" "$DIR/run/$1/peak" || :
         fi
@@ -336,19 +508,25 @@ watch_mem() {
     done
 }
 
-# Keep metrics out of command output. Link the complete file into place without overwriting.
-write_metrics() {
-    local peak source=sampled tmp
+# The most memory the job used, or nothing without a measurement
+job_peak() {
+    local peak
     if "$capped"; then
-        source=cgroup
         peak="$(cat "$cgroup/memory.peak" 2>/dev/null)" || peak=""
     else
         peak="$(cat "$DIR/run/$name/peak" 2>/dev/null)" || peak=""
     fi
-    case "$peak" in '' | 0* | *[!0-9]*) peak=null ;; esac
+    case "$peak" in '' | 0* | *[!0-9]*) ;; *) echo "$peak" ;; esac
+}
+
+# write_metrics <peak>: keep metrics out of command output. Link the complete file into place
+# without overwriting.
+write_metrics() {
+    local source=sampled tmp
+    ! "$capped" || source=cgroup
     tmp="$(mktemp "$metrics.XXXXXX")" || return 1
     if ! printf '{"wait_s":%s,"run_s":%s,"cpus":%s,"mem_bytes":%s,"peak_bytes":%s,"source":"%s","exit":%s}\n' \
-        "$queued" "$SECONDS" "$cpus" "$mem" "$peak" "$source" "$status" > "$tmp" ||
+        "$queued" "$SECONDS" "$cpus" "$mem" "${1:-null}" "$source" "$status" > "$tmp" ||
         [ -d "$metrics" ] || ! ln "$tmp" "$metrics"; then
         rm -f "$tmp"
         return 1
@@ -356,14 +534,82 @@ write_metrics() {
     rm -f "$tmp"
 }
 
-# run_job <name> <mem> <cpus> <capped> <command...>: the admitted job, in its scope when capped is
-# true. Runs the command as a child, to drop the job and say why the kernel killed it after.
+# in_scope <pid>: a capped job's scope holds a process other than that one. No forks, which would
+# be in it too.
+in_scope() {
+    local pid
+    [ -r "$cgroup/cgroup.procs" ] || return 1
+    while read -r pid; do
+        [ "$pid" == "$1" ] || return 0
+    done 2>/dev/null < "$cgroup/cgroup.procs"
+    return 1
+}
+
+# beat <name> <cgroup>: the job's beat, until the job or its directory is gone. With a cgroup, the
+# job lasts as long as anything in its scope does, even without heavy, and what it uses is written
+# too.
+beat() {
+    # Ends only with the job, or when heavy sends USR1
+    trap '' HUP INT TERM
+    local name="$1" cgroup="$2" self nap=""
+    # -9, since the sleep ignores what this does
+    trap '[ -z "$nap" ] || kill -9 "$nap" 2>/dev/null; exit 0' USR1
+    self="$(exec sh -c 'echo "$PPID"')"
+    while { kill -0 $$ 2>/dev/null || { [ -n "$cgroup" ] && in_scope "$self"; }; } &&
+        { [ -d "$DIR/queue/$name" ] || [ -d "$DIR/run/$name" ]; }; do
+        now > "$DIR/beat/$name.$self" && mv "$DIR/beat/$name.$self" "$DIR/beat/$name"
+        [ -z "$cgroup" ] || write_used "$name" "$(held "$cgroup/memory.stat")"
+        sleep "$BEAT" &
+        nap=$!
+        wait "$nap"
+    done
+    # Numbers aren't used twice, so these can only be this job's
+    [ -z "$cgroup" ] || rm -rf "$DIR/run/${name:?}"
+    [ -d "$DIR/queue/$name" ] || [ -d "$DIR/run/$name" ] || rm -f "$DIR/beat/$name" "$DIR/beat/$name.$self"
+}
+
+# start_beat <name> <cgroup>: sets beat_pid. From a subshell that ends, so bash doesn't report the
+# kill as it does its own child's. No inherited output: a caller reading the job's would wait on it.
+start_beat() {
+    beat_pid="$(beat "$1" "$2" < /dev/null > /dev/null 2>&1 & echo "$!")"
+}
+
+# run_job's exit: drops the job. Processes it left in its scope keep it listed until they end, for
+# the memory they use but no CPUs, since idle ones would hold up the line.
+finish_job() {
+    local tries=0
+    kill -USR1 "$beat_pid" 2>/dev/null || true
+    if [ -n "$cgroup" ]; then
+        # The beat and the command's last processes take a moment to go
+        while in_scope $$; do
+            if [ "$tries" -ge 10 ]; then
+                sed -e 's/^cpus=.*/cpus=0/' -e 's/^reserve=.*/reserve=0/' -e 's/^cpulist=.*/cpulist=/' \
+                    -e 's/^cmd=/cmd=left running by: /' "$DIR/run/$name/job" > "$DIR/run/$name/job.tmp" &&
+                    mv "$DIR/run/$name/job.tmp" "$DIR/run/$name/job"
+                say "this job ended but left processes running, whose memory still counts. To stop them: systemctl --user stop ${cgroup##*/}"
+                start_beat "$name" "$cgroup"
+                return
+            fi
+            tries=$((tries + 1))
+            sleep 0.02
+        done
+    fi
+    rm -rf "$DIR/run/${name:?}" "$DIR/beat/$name" "$DIR/beat/$name.$beat_pid"
+}
+
+# run_job <name> <mem> <cpus> <capped> <queued> <metrics> <key> <beat pid> <command...>: the
+# admitted job, in its scope when capped is true. Runs the command as a child, to drop the job and
+# say why the kernel killed it after.
 run_job() {
-    local name="$1" mem="$2" cpus="$3" capped="$4" status=0 cgroup kills=0 over=""
-    local queued="$5" metrics="$6" watch_pid=""
-    shift 6
+    local name="$1" mem="$2" cpus="$3" capped="$4" status=0 cgroup="" kills=0 over="" peak
+    local queued="$5" metrics="$6" key="$7" beat_pid="$8" watch_pid=""
+    shift 8
     SECONDS=0
-    trap 'rm -rf "$DIR/run/$name" "$DIR/beat/$name"' EXIT
+    ! "$capped" || cgroup="$(own_cgroup)"
+    # The beat from before the exec is in the caller's session, and ends with it
+    kill -USR1 "$beat_pid" 2>/dev/null || true
+    start_beat "$name" "$cgroup"
+    trap finish_job EXIT
     trap 'exit 129' HUP
     trap 'exit 130' INT
     trap 'exit 143' TERM
@@ -380,17 +626,18 @@ run_job() {
         wait "$watch_pid" 2>/dev/null || :
     fi
     if "$capped"; then
-        cgroup="$(own_cgroup)"
         kills="$(awk '$1 == "oom_kill" { print $2 }' "$cgroup/memory.events" 2>/dev/null)" || kills=0
         [ "${kills:-0}" -eq 0 ] ||
-            say "the kernel killed $kills of this job's processes for memory: it reserved $(human "$mem"). Rerun it with a larger --mem, or shrink it."
+            say "the kernel killed $kills of this job's processes for memory: its limit is $(human "$mem"). Rerun it with a larger --mem, or shrink it."
     elif { read -r over < "$DIR/run/$name/over"; } 2>/dev/null; then
-        say "killed this job for memory: it used $(human "$over") and reserved $(human "$mem"). Rerun it with a larger --mem, or shrink it."
+        say "killed this job for memory: it used $(human "$over") and its limit is $(human "$mem"). Rerun it with a larger --mem, or shrink it."
     elif [ "$status" -eq 137 ]; then
         say "the job was killed, which is what running out of memory looks like. systemd wasn't reachable, so only the caller's own limits capped it."
     fi
+    peak="$(job_peak)"
+    learn "$key" "$peak" "$status" "$name" 2>/dev/null || true
     if [ -n "$metrics" ]; then
-        write_metrics || say "could not save metrics"
+        write_metrics "$peak" || say "could not save metrics"
     fi
     exit "$status"
 }
@@ -428,7 +675,9 @@ else
 fi
 
 TOTAL_CPUS="$(total_cpus)"
-BUDGET=$(($(total_mem) * HEAVY_BUDGET_PERCENT / 100))
+TOTAL_MEM="$(total_mem)"
+[[ "$OSTYPE" != darwin* ]] || HEAVY_BUDGET_PERCENT="$MAC_BUDGET_PERCENT"
+BUDGET=$((TOTAL_MEM * HEAVY_BUDGET_PERCENT / 100))
 
 if [ "${1:-}" == status ] && [ $# -eq 1 ]; then
     show_status
@@ -469,77 +718,68 @@ fi
 # Another user's directory or link at our name in /tmp could feed us jobs or take our files
 mkdir -m 700 "$DIR" 2>/dev/null || true
 { [ -d "$DIR" ] && [ ! -L "$DIR" ] && [ -O "$DIR" ]; } || die "$DIR isn't a directory of yours"
-mkdir -p "$DIR/queue" "$DIR/run" "$DIR/beat"
+mkdir -p "$DIR/num" "$DIR/queue" "$DIR/run" "$DIR/beat" "$DIR/peaks"
 
-# Advisory only. Actual admission still goes through the FIFO queue.
+CMD="$(printf '%s ' "$@" | tr '\n' ' ' | cut -c 1-120)"
+
+# Advisory only. Actual admission still goes through the queue.
 if "$fits"; then
     reap
     queue_head
-    [ -z "$QUEUE_HEAD" ] || exit 1
     running
-    [ $((RUN_MEM + mem + $(docker_mem))) -le "$BUDGET" ] && free_cpus "$cpus" > /dev/null
-    exit $?
+    if [ -n "$QUEUE_HEAD" ]; then
+        # It may pass the waiting jobs only while the oldest lets others pass
+        read_job "$DIR/queue/$QUEUE_HEAD" && [ $(($(now) - JOB_SINCE)) -le "$PASS" ] || exit 1
+    fi
+    measure_room
+    if has_room "$mem" "$cpus"; then exit 0; fi
+    exit 1
 fi
 
-CMD="$(printf '%s ' "$@" | tr '\n' ' ' | cut -c 1-120)"
+learn_key
+reserve="$(learned "$mem")"
 NAME=""
-trap '[ -z "$NAME" ] || rm -rf "$DIR/queue/$NAME" "$DIR/run/$NAME" "$DIR/beat/$NAME"' EXIT
+trap '[ -z "$NAME" ] || { retire "$NAME"; rm -rf "$DIR/queue/$NAME" "$DIR/run/$NAME" "$DIR/beat/$NAME"; }' EXIT
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
 enqueue
 
-# The beat outlives the exec below, which keeps this PID, and stops with the job or its directory.
-# No inherited stdout: a caller reading the job's output would wait on it. NAME is read each time,
-# since a job dropped as dead after a long stall joins the line again under a new one.
-beat() {
-    trap '' HUP INT TERM
-    local name="$1"
-    while kill -0 $$ 2>/dev/null && { [ -d "$DIR/queue/$name" ] || [ -d "$DIR/run/$name" ]; }; do
-        now > "$DIR/beat/$name.tmp" && mv "$DIR/beat/$name.tmp" "$DIR/beat/$name"
-        sleep "$BEAT"
-    done
-    # With a directory there, the beat is a newer job's of the same number, or shows that this one is
-    # dead once it's stale
-    [ -d "$DIR/queue/$name" ] || [ -d "$DIR/run/$name" ] || rm -f "$DIR/beat/$name" "$DIR/beat/$name.tmp"
-}
-beat "$NAME" < /dev/null > /dev/null 2>&1 &
+# Lasts until __run, which keeps this PID, starts its own
+start_beat "$NAME" ""
 
-# The oldest job is the only one that may start, so the rest poll fast to take their turn as soon
-# as it does: a poll forks only its sleep until the job is the oldest. Dead jobs are dropped once a
-# second.
-cpulist="" reaped=-1 said=-28
+# Every waiting job polls fast to start as soon as it may: a poll forks only its sleep until the job
+# is the oldest. Dead jobs are dropped once a second.
+reaped=-1 said=-28
 SECONDS=0
 while :; do
     if [ "$SECONDS" -ne "$reaped" ]; then
         reap
         reaped="$SECONDS"
-        if [ ! -d "$DIR/queue/$NAME" ]; then
-            enqueue
-            beat "$NAME" < /dev/null > /dev/null 2>&1 &
-        fi
+    fi
+    # In this order, since a start moves it from the first to the second. In neither, it was dropped
+    # as dead after a long stall, and joins the line again.
+    if [ ! -d "$DIR/queue/$NAME" ]; then
+        [ ! -d "$DIR/run/$NAME" ] || break
+        # The old beat ends with its directory
+        enqueue
+        start_beat "$NAME" ""
     fi
     queue_head
     if [ "$QUEUE_HEAD" == "$NAME" ]; then
-        running
-        if [ $((RUN_MEM + mem + $(docker_mem))) -le "$BUDGET" ] && cpulist="$(free_cpus "$cpus")"; then
-            break
-        fi
+        schedule
+        [ ! -d "$DIR/run/$NAME" ] || break
     fi
     # First after 2 seconds, since most waits are for a turn that comes at once
     if [ $((SECONDS - said)) -ge 30 ]; then
         running
-        say "waiting for $(human "$mem") and $cpus CPUs: $RUN_COUNT running, $(queue_position "$NAME") ahead in line (heavy status lists them)"
+        say "waiting for $(human "$reserve") and $cpus CPUs: $RUN_COUNT running, $(queue_position "$NAME") ahead in line (heavy status lists them)"
         said="$SECONDS"
     fi
     sleep "$POLL"
 done
-
-{
-    echo "cpulist=$cpulist"
-    echo "scope=session"
-} >> "$DIR/queue/$NAME/job"
-mv "$DIR/queue/$NAME" "$DIR/run/$NAME"
+read_job "$DIR/run/$NAME" || true
+cpulist="$JOB_CPULIST"
 queued="$SECONDS"
 
 # Unpinned where the CPUs aren't all this process's to use, as under a cpuset
@@ -569,6 +809,6 @@ if command -v systemd-run > /dev/null 2>&1; then
 fi
 trap - EXIT
 if "$capped"; then
-    exec "${scope[@]}" -- ${pin[@]+"${pin[@]}"} "$SELF" __run "$NAME" "$mem" "$cpus" true "$queued" "$metrics" "$@"
+    exec "${scope[@]}" -- ${pin[@]+"${pin[@]}"} "$SELF" __run "$NAME" "$mem" "$cpus" true "$queued" "$metrics" "$KEY" "$beat_pid" "$@"
 fi
-exec ${pin[@]+"${pin[@]}"} "$SELF" __run "$NAME" "$mem" "$cpus" "$capped" "$queued" "$metrics" "$@"
+exec ${pin[@]+"${pin[@]}"} "$SELF" __run "$NAME" "$mem" "$cpus" "$capped" "$queued" "$metrics" "$KEY" "$beat_pid" "$@"

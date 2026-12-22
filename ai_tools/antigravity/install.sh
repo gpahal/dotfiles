@@ -45,7 +45,7 @@ AGY_REVIEWER_HOOK="$ANTIGRAVITY_DIR/antigravity-cli/hooks/reviewer-hook.sh"
 # The usage shown around the prompt, as Claude Code's status line shows it
 AGY_USAGE_INDICATORS='["context", "quota", "reset"]'
 # The model, by the label `agy models` shows, which also names its effort. Yours is kept.
-AGY_MODEL="Gemini 4 Neon (High)"
+AGY_MODEL="Gemini Neon (High)"
 AGY_MODEL_NAME="agy's model (model)"
 AGY_REPLACE_MODEL=false
 # The keys the step sets, which --status looks for in agy

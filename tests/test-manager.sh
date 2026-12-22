@@ -211,6 +211,8 @@ assert_exit 0 journal C 14 corrected later ack v2
 assert_exit 0 journal C 15 released-checkout test cleaned removed
 assert_eq '{"later":"running"} 1 false' "$(journal | jq -r '"\(.jobs) \(.cleaned) \(any(.events[]; .job == "test"))"')" \
     "the journal without its cleaned job"
+assert_eq '"cleaned" cleaned' "$(journal --of test | jq -r '"\(.state | tojson) \(.events[-1].action)"')" "one job's history"
+assert_exit 1 journal --of missing
 assert_eq '"cleaned" true' "$(journal --all | jq -r '"\(.jobs.test | tojson) \(any(.events[]; .job == "test"))"')" "the whole journal"
 assert_exit 1 journal C 16 again test claim scope
 assert_exit 0 journal C 16 released - off switch
@@ -340,6 +342,10 @@ record build stop failed
 record build cleaned released
 reject failed batch main
 record retry-build compute "$key" badge
+record count note 'an older note'
+record count note 'the latest note'
+assert_eq 'the latest note' "$(journal | jq -r '.events[] | select(.job == "count" and .action == "note") | .detail')" "a task's notes"
+assert_eq true "$(journal | jq '.omitted > 0')" "the events a plain read leaves out"
 assert_eq failed "$(journal | jq -r '.events[] | select(.job == "build" and .action == "stop") | .detail')" "prior compute failure"
 record retry-build claim run
 record retry-build started host

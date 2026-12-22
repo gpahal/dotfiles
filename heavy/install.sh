@@ -6,8 +6,9 @@ set -euo pipefail
 # SESSIONS_SLICE, T3 Code's own slice: a slice can't be moved under another, so claude and codex
 # from a terminal join T3 Code's for one cap to cover every session. Each session also gets
 # SESSION_PERCENT, so one can't take the others' room, and outlives a command the kernel kills. The
-# docker step gives containers heavy's share, which heavy counts them against. heavy/bin/heavy says
-# how it queues.
+# docker step gives containers heavy's share, which heavy counts them against. The caps leave little
+# for the rest of the machine, so heavy starts fewer jobs as sessions use more; heavy/bin/heavy says
+# how.
 # On Ubuntu it reloads your systemd user manager whatever HOME is, and with a temp HOME fails after,
 # since the manager doesn't read the units there. The reload caps the running sessions too, so it
 # stops before any change while one, or all together, hold more than their cap.
@@ -22,10 +23,10 @@ HEAVY_UNIT_DIR="$HOME/.config/systemd/user"
 HEAVY_SLICE=heavy.slice
 HEAVY_PERCENT=60
 SESSIONS_SLICE="app-t3code.slice"
-SESSIONS_PERCENT=25
+SESSIONS_PERCENT=35
 # T3 Code runs each session in t3code-<agent>-<id>.scope, and systemd reads t3code-.scope.d for them
 SESSION_SCOPES='t3code-*.scope'
-SESSION_PERCENT=15
+SESSION_PERCENT=20
 SESSION_CONF="$HEAVY_UNIT_DIR/t3code-.scope.d/dotfiles.conf"
 MEMINFO=/proc/meminfo
 CGROUP_ROOT=/sys/fs/cgroup

@@ -65,10 +65,10 @@ claude_code_keep_list() {
     # The alias, as /model saves it. Effort is keyed by the full model ID it resolves to.
     CLAUDE_CODE_KEEP=(
         .model '"opus"' "$CLAUDE_CODE_NAME's model (model)"
-        '.modelSettings["claude-opus-5-5"].effortLevel' '"high"'
-        "$CLAUDE_CODE_NAME's claude-opus-5-5 effort (modelSettings.claude-opus-5-5.effortLevel)"
-        '.modelSettings["claude-sonnet-5-5"].effortLevel' '"high"'
-        "$CLAUDE_CODE_NAME's claude-sonnet-5-5 effort (modelSettings.claude-sonnet-5-5.effortLevel)"
+        '.modelSettings["claude-opus-5-6"].effortLevel' '"high"'
+        "$CLAUDE_CODE_NAME's claude-opus-5-6 effort (modelSettings.claude-opus-5-6.effortLevel)"
+        '.modelSettings["claude-sonnet-5-6"].effortLevel' '"high"'
+        "$CLAUDE_CODE_NAME's claude-sonnet-5-6 effort (modelSettings.claude-sonnet-5-6.effortLevel)"
         .statusLine.type '"command"' "$CLAUDE_CODE_NAME's status line type (statusLine.type)"
         .statusLine.command '"~/.claude/statusline.sh"' "$CLAUDE_CODE_NAME's status line command (statusLine.command)"
         .statusLine.refreshInterval 5 "$CLAUDE_CODE_NAME's status line refresh interval (statusLine.refreshInterval)"
@@ -453,7 +453,8 @@ claude_code_trust_dev() {
         echo "  Couldn't write in $dir, so the folders aren't trusted in $shown." >&2
         return 1
     fi
-    until mkdir "$lock" 2>/dev/null; do
+    # Not mkdir(1): Ubuntu's, from uutils, can succeed while Claude Code takes the lock
+    until perl -e 'mkdir $ARGV[0] or exit 1' "$lock"; do
         if [ -n "$(find "$lock" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
             rmdir "$lock" 2>/dev/null || true
         elif [ "$tries" -ge "$CLAUDE_CODE_LOCK_TRIES" ]; then

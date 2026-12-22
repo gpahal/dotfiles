@@ -6,7 +6,7 @@ First apply [trust](trust.md). Resolve paths from the installed code-review dire
 
 | Family | Default model |
 | --- | --- |
-| Claude | `claude-opus-5-5` |
+| Claude | `claude-opus-5-6` |
 | Codex | `gpt-6.3-astra` |
 | Antigravity | `gemini-4-neon` |
 

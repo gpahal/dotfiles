@@ -107,14 +107,25 @@ assert_eq "#7 comment from bob: and this? https://c/2" "$RUN_OUTPUT" "the any-ch
 assert_exit 2 bash "$WAIT" ""
 assert_exit 2 bash "$WAIT" 7 --repo o/r --until merged
 
-# One watcher per PR: a live pid holds the lock
-mkdir -p "$HOME/.local/state/pr-wait/o__r__7.lock"
-echo "$$" > "$HOME/.local/state/pr-wait/o__r__7.lock/pid"
-assert_exit 2 wait_pr
-assert_contains "$RUN_OUTPUT" "already watches o/r#7"
-# So does one that just started and hasn't written its pid
-rm "$HOME/.local/state/pr-wait/o__r__7.lock/pid"
-assert_exit 2 wait_pr
-assert_contains "$RUN_OUTPUT" "another pr-wait is starting"
+# One watcher per PR, and one that was killed holds up no other: of several that start at once in its
+# place, exactly one watches
+pr_json pr.json OPEN CLEAN
+rm "$SANDBOX/pr-1.json" "$SANDBOX/polls"
+bash "$WAIT" 7 --repo o/r > "$SANDBOX/first" 2>&1 &
+first=$!
+for _ in $(seq 100); do
+    [ ! -e "$SANDBOX/polls" ] || break
+    sleep 0.1
+done
+assert_exit 2 bash "$WAIT" 7 --repo o/r
+assert_contains "$RUN_OUTPUT" "pid $first already watches o/r#7"
+kill -9 "$first"
+wait "$first" 2> /dev/null || true
+for i in 1 2 3 4 5 6; do
+    (code=0; bash "$WAIT" 7 --repo o/r --interval 1 --timeout 4 > /dev/null 2>&1 || code=$?
+        echo "$code" > "$SANDBOX/at-once-$i") &
+done
+wait
+assert_eq "2 2 2 2 2 3" "$(cat "$SANDBOX"/at-once-* | sort | paste -sd ' ' -)" "exit codes of 6 watchers started at once"
 
 test_done

@@ -82,29 +82,31 @@ err="$(gh pr view "$num" -R "$repo" --json number 2>&1 > /dev/null)" ||
     die "cannot read $repo#$num: $(printf '%s\n' "$err" | tail -n 1)"
 
 state_dir="${XDG_STATE_HOME:-$HOME/.local/state}/pr-wait"
-lock="$state_dir/${repo//\//__}__$num.lock"
+stem="$state_dir/${repo//\//__}__$num"
+lock="$stem.pid"
+seen="$stem.seen"
+errfile="$stem.err"
 mkdir -p "$state_dir" || die "cannot create $state_dir"
-# Not mkdir(1): Ubuntu's, from uutils, can succeed for two at once
-make_lock() {
-    perl -e 'mkdir $ARGV[0] or exit 1' "$lock"
-}
-if ! make_lock; then
-    other="$(cat "$lock/pid" 2> /dev/null)"
-    if [ -n "$other" ] && kill -0 "$other" 2> /dev/null; then
+# The kernel drops this lock when the watcher dies, however it dies, so no lock is ever stale and the
+# file stays. perl, since macOS has no flock command: it locks this shell's descriptor 9.
+exec 9>> "$lock" || die "cannot write $lock"
+perl -e 'use Fcntl ":flock";
+    open my $f, ">>&=", 9 or exit 2;
+    flock $f, LOCK_EX | LOCK_NB or exit($!{EWOULDBLOCK} ? 1 : 2);
+    truncate $f, 0;
+    syswrite $f, $ARGV[0]' "$$"
+case $? in
+    0) ;;
+    1)
+        other="$(cat "$lock" 2> /dev/null)"
+        [ -n "$other" ] || die "another pr-wait already watches $repo#$num, so this watcher exits."
         die "pid $other already watches $repo#$num, so this watcher exits. If no events reach you from it, run kill $other and start again."
-    fi
-    # One that just started hasn't written its PID yet
-    [ -n "$other" ] || [ ! -d "$lock" ] || [ -n "$(find "$lock" -maxdepth 0 -mmin +1 2> /dev/null)" ] ||
-        die "another pr-wait is starting on $repo#$num, so this watcher exits. If none is, start again in 2 minutes."
-    rm -rf "$lock"
-    make_lock || die "cannot lock $repo#$num at $lock"
-fi
-echo "$$" > "$lock/pid"
-trap 'rm -rf "$lock"' EXIT
+        ;;
+    *) die "cannot lock $lock" ;;
+esac
+trap 'rm -f "$seen" "$errfile"; : > "$lock"' EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
-seen="$lock/seen"
-errfile="$lock/err"
 : > "$seen"
 
 # shellcheck disable=SC2016 # GraphQL variables
@@ -294,7 +296,8 @@ baseline=true have_required=false required="" prev_checks=$'\n' summary="no poll
 failures=0 events=0 short=""
 SECONDS=0
 while :; do
-    if poll; then
+    # Without the lock, so a gh or sleep that outlives a killed watcher doesn't hold it
+    if poll 9>&-; then
         failures=0
         baseline=false
     else
@@ -309,5 +312,5 @@ while :; do
     fi
     left=$((timeout - SECONDS))
     [ "$left" -lt "$interval" ] || left="$interval"
-    sleep "$left"
+    sleep "$left" 9>&-
 done

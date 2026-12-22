@@ -27,7 +27,7 @@ AGENDA_URL=https://garvitpahal.com/x/agenda
 T3_STATE="${DOTFILES_T3_STATE:-$HOME/.t3/userdata/statev2.sqlite}"
 CLAUDE_SESSIONS="${DOTFILES_CLAUDE_SESSIONS:-$HOME/Library/Application Support/Claude/claude-code-sessions}"
 # The per-user temporary folder, also when Stream Deck leaves TMPDIR out of the environment
-NEW_TAB_LOCK="${TMPDIR:-$(getconf DARWIN_USER_TEMP_DIR)}/dotfiles-new-tab.lock"
+NEW_TAB_LOCK="${TMPDIR:-$(getconf DARWIN_USER_TEMP_DIR)}/dotfiles-new-tab.flock"
 CALLER="${OPEN_IN_CALLER:-Stream Deck}"
 CALLER_LOG="${OPEN_IN_LOG:-~/Library/Logs/ElgatoStreamDeck/com.gpahal.dotfiles0.log}"
 FRONT_KIND=app

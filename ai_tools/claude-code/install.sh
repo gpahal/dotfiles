@@ -437,6 +437,26 @@ claude_code_trust_filter() {
 # held. Claude Code keeps its own backups of the file. A lock untouched for a minute is stale, as
 # proper-lockfile refreshes a held one's mtime every few seconds.
 CLAUDE_CODE_LOCK_TRIES=50
+
+# claude_code_take_lock <lock>: takes it if it's free or stale. A stale one is refreshed in place,
+# since deleting it could delete the lock of whoever took it over first. flock keeps two of these from
+# refreshing the same one. After a second, anyone who had found it stale before the refresh has
+# replaced it, which shows in its inode. Not mkdir(1): Ubuntu's, from uutils, can succeed while Claude
+# Code takes the lock.
+claude_code_take_lock() {
+    perl -e 'use Fcntl ":DEFAULT", ":flock";
+        my $lock = shift;
+        exit 0 if mkdir $lock;
+        sysopen my $dir, $lock, O_RDONLY or exit 1;
+        flock $dir, LOCK_EX | LOCK_NB or exit 1;
+        my @held = stat $dir;
+        time - $held[9] > 60 or exit 1;
+        utime undef, undef, $dir or exit 1;
+        sleep 1;
+        my @now = stat $lock or exit 1;
+        exit("@now[0, 1]" eq "@held[0, 1]" ? 0 : 1)' "$1"
+}
+
 claude_code_trust_dev() {
     local filter shown dir="${CLAUDE_CODE_STATE%/*}" lock="$CLAUDE_CODE_STATE.lock" tries=0 status=0
     shown="$(shown_path "$CLAUDE_CODE_STATE")"
@@ -453,17 +473,13 @@ claude_code_trust_dev() {
         echo "  Couldn't write in $dir, so the folders aren't trusted in $shown." >&2
         return 1
     fi
-    # Not mkdir(1): Ubuntu's, from uutils, can succeed while Claude Code takes the lock
-    until perl -e 'mkdir $ARGV[0] or exit 1' "$lock"; do
-        if [ -n "$(find "$lock" -maxdepth 0 -mmin +1 2>/dev/null)" ]; then
-            rmdir "$lock" 2>/dev/null || true
-        elif [ "$tries" -ge "$CLAUDE_CODE_LOCK_TRIES" ]; then
+    until claude_code_take_lock "$lock"; do
+        if [ "$tries" -ge "$CLAUDE_CODE_LOCK_TRIES" ]; then
             echo "  Claude Code held $lock too long, so the folders aren't trusted yet; re-run the step." >&2
             return 1
-        else
-            tries=$((tries + 1))
-            sleep 0.1
         fi
+        tries=$((tries + 1))
+        sleep 0.1
     done
     # Readable only by you, as Claude Code makes it, since it comes to hold the account's details
     if [ ! -e "$CLAUDE_CODE_STATE" ] && ! (umask 077 && : > "$CLAUDE_CODE_STATE"); then

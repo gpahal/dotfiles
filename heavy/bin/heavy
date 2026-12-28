@@ -160,7 +160,7 @@ now() {
 # JOB_CPULIST, JOB_SCOPE, JOB_PID and JOB_CMD from its files; fails for a job that hasn't written one
 # yet. No forks, since the oldest waiting job reads them all on every poll.
 read_job() {
-    local key value
+    local key value settled=""
     JOB_MEM="" JOB_RESERVE="" JOB_USED="" JOB_PID="" JOB_CPUS="" JOB_SINCE=0 JOB_CPULIST="" JOB_SCOPE="" JOB_CMD="" JOB_KEY=""
     [ -r "$1/job" ] || return 1
     while IFS='=' read -r key value; do
@@ -178,10 +178,13 @@ read_job() {
     done 2>/dev/null < "$1/job" || return 1
     [ -n "$JOB_MEM" ] && [ -n "$JOB_CPUS" ] || return 1
     { read -r JOB_USED < "$1/used"; } 2>/dev/null || true
-    case "$JOB_USED" in '' | *[!0-9]*) JOB_USED=0 ;; esac
-    # What a running job reserves since it settled
-    { read -r JOB_RESERVE < "$1/reserve"; } 2>/dev/null || true
-    case "$JOB_RESERVE" in '' | *[!0-9]*) JOB_RESERVE="$JOB_MEM" ;; esac
+    case "$JOB_USED" in '' | 0* | *[!0-9]* | ???????????????????*) JOB_USED=0 ;; esac
+    # What a running job reserves since it settled. A leading 0 would make a number octal.
+    if [ -e "$1/reserve" ]; then
+        { read -r settled < "$1/reserve"; } 2>/dev/null || true
+        case "$settled" in '' | 0* | *[!0-9]* | ???????????????????*) settled="$JOB_MEM" ;; esac
+    fi
+    JOB_RESERVE="${settled:-${JOB_RESERVE:-$JOB_MEM}}"
     [ "$JOB_USED" -le "$JOB_RESERVE" ] || JOB_RESERVE="$JOB_USED"
 }
 
@@ -320,13 +323,13 @@ enqueue() {
     # Only once it's this job's, since the exit trap removes what it names
     NAME="$name"
     now > "$DIR/beat/$NAME"
-    printf 'mem=%s\nreserve=%s\nkey=%s\ncpus=%s\nsince=%s\npid=%s\ncmd=%s\n' "$mem" "$RESERVE" "$KEY" "$cpus" "$(now)" $$ "$CMD" \
+    printf 'mem=%s\nkey=%s\ncpus=%s\nsince=%s\npid=%s\ncmd=%s\n' "$mem" "$KEY" "$cpus" "$(now)" $$ "$CMD" \
         > "$DIR/queue/$NAME/job.tmp"
     mv "$DIR/queue/$NAME/job.tmp" "$DIR/queue/$NAME/job"
 }
 
 # start_job <name> <cpulist> <reserve>: moves a waiting job to run/, where it finds itself. Fails for
-# one that left the line. The last reserve line in its file counts.
+# one that left the line. It has no reserve line before, so an older heavy counts its --mem.
 start_job() {
     { printf 'cpulist=%s\nreserve=%s\nscope=session\n' "$2" "$3" >> "$DIR/queue/$1/job"; } 2>/dev/null || return 1
     retire "$1"
@@ -407,12 +410,12 @@ learned() {
     fi
     LEARN_PEAK=0 RESERVE="$2"
     recent "$DIR/peaks/$1"
-    [ "${#RECENT[@]}" -gt 0 ] || return 0
-    for n in "${RECENT[@]}"; do
+    for n in ${RECENT[@]+"${RECENT[@]}"}; do
         [ "$n" -le "$LEARN_PEAK" ] || LEARN_PEAK="$n"
     done
     # Killed for memory last time, so its peaks only say what it needs at least
-    [ ! -e "$DIR/peaks/$1.killed" ] || return 0
+    [ ! -e "$DIR/peaks/$1.killed" ] || LEARN_PEAK="$2"
+    [ "$LEARN_PEAK" -gt 0 ] || return 0
     margin "$LEARN_PEAK" "$2"
 }
 
@@ -457,11 +460,10 @@ record() {
 # command reserves its --mem until a run ends well.
 learn() {
     [ "$3" -gt 128 ] || record "$DIR/times/$1" "$6" "$4"
-    ! "$7" || : > "$DIR/peaks/$1.killed"
+    if "$7"; then : > "$DIR/peaks/$1.killed"; elif [ "$3" -eq 0 ]; then rm -f "$DIR/peaks/$1.killed"; fi
     case "$2" in '' | *[!0-9]*) return 0 ;; esac
     [ "$3" -eq 0 ] || [ "$2" -gt "$5" ] || "$7" || return 0
     record "$DIR/peaks/$1" "$2" "$4"
-    [ "$3" -ne 0 ] || "$7" || rm -f "$DIR/peaks/$1.killed"
 }
 
 # free_cpus <n>: prints the n lowest CPUs no running job holds, comma-separated; fails when fewer
@@ -852,8 +854,6 @@ if "$fits"; then
 fi
 
 learn_key
-# For status, and a heavy from before this one that schedules it
-learned "$KEY" "$mem"
 NAME=""
 trap '[ -z "$NAME" ] || { retire "$NAME"; rm -rf "$DIR/queue/$NAME" "$DIR/run/$NAME" "$DIR/beat/$NAME"; }' EXIT
 trap 'exit 129' HUP

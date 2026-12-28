@@ -288,8 +288,9 @@ assert_contains "$RUN_OUTPUT" "the kernel killed 2 of this job's processes for m
 assert_exit 0 "$HEAVY" --mem 2G -- sh "$SANDBOX/learn"
 echo "oom_kill 0" > "$SANDBOX/cgroup/memory.events"
 rm "$marks/learn-go" "$marks/learning"
-"$HEAVY" --mem 40G -- sh "$SANDBOX/learn" &
+HEAVY_BEAT=0.1 HEAVY_SETTLE=0 "$HEAVY" --mem 40G -- sh "$SANDBOX/learn" &
 wait_for test -e "$marks/learning" || fail "the rerun after a memory kill didn't start"
+sleep 0.5
 reserved 40.0G || fail "the rerun after a memory kill didn't reserve its --mem"
 touch "$marks/learn-go"
 wait

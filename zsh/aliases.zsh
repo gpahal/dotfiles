@@ -57,6 +57,9 @@ upgrade() {
 upgrade-ai-tools() {
     upgrade ai-tools
 }
+upgrade-repo() {
+    upgrade repo "$@"
+}
 
 # cd to the main checkout of the dotfiles checkout or worktree _dotfiles_checkout finds. A bare
 # repo's worktree has no main checkout, so it stays in that worktree.

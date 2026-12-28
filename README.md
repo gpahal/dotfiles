@@ -416,12 +416,13 @@ osascript -e 'do shell script "rm /etc/pam.d/sudo_local" with administrator priv
 36. **Notifications.** In **System Settings → Notifications**, allow notifications with the **Persistent** style for:
     - Claude and T3 Code. `manual-steps` opens the ones it can tell aren't set.
     - Any terminal other than Ghostty.
-37. **Claude in Chrome.** See [Browser (Claude in Chrome)](./ai_tools/README.md#browser-claude-in-chrome).
-38. **Claude Code computer use.** Per project, see [Computer use](./ai_tools/README.md#computer-use).
-39. **T3 Code phone app.** See [Mobile](./ai_tools/README.md#mobile).
-40. **Claude phone app.** Install it, sign in, and allow notifications.
-41. **Training opt-outs.** See [Privacy](./ai_tools/README.md#privacy).
-42. **GitHub repositories.** Enable **Allow squash merging** in each, and **Allow auto-merge** if you use it.
+37. **Claude app model.** In the model picker of a new chat, Cowork task, and Code session, pick the latest Opus at **High** effort. The app remembers your last choice.
+38. **Claude in Chrome.** See [Browser (Claude in Chrome)](./ai_tools/README.md#browser-claude-in-chrome).
+39. **Claude Code computer use.** Per project, see [Computer use](./ai_tools/README.md#computer-use).
+40. **T3 Code phone app.** See [Mobile](./ai_tools/README.md#mobile).
+41. **Claude phone app.** Install it, sign in, and allow notifications.
+42. **Training opt-outs.** See [Privacy](./ai_tools/README.md#privacy).
+43. **GitHub repositories.** Enable **Allow squash merging** in each, and **Allow auto-merge** if you use it.
 
 ### Ubuntu
 
@@ -479,7 +480,7 @@ Once:
     - In T3 Code on the laptop, open the service's **Settings** and sign in to Antigravity. T3 Code keeps this login apart from `agy`'s.
     - After an agent first opens T3 Code's browser, re-run `bash setup.sh t3-code`. If it says the browser needs root, check `~/.local/bin/t3` is yours, then `sudo ~/.local/bin/t3 browser setup`.
     - At the desktop, run `t3 pair` and paste the link in the T3 Code app (**Settings → Connections → Add environment**).
-29. **Claude app.** At the desktop, open Claude and sign in.
+29. **Claude app.** At the desktop, open Claude and sign in. In the model picker of a new chat, Cowork task, and Code session, pick the latest Opus at **High** effort, which the app remembers.
 
 When needed:
 
@@ -531,7 +532,7 @@ At the desktop, with the Stream Deck switched to it:
 
 ## Updating
 
-`upgrade` runs [`scripts/upgrade.sh`](scripts/upgrade.sh) from the dotfiles checkout or worktree you're in, else the [recorded checkout](#where-the-repo-lives). `just upgrade` uses the checkout that holds the justfile. Either updates apt, Homebrew, App Store apps, vim and tmux plugins to their pins, Vicinae and its GNOME extension, mise tools, global npm packages, uv tools, Rust, and the AI tools (`upgrade-ai-tools`, see [ai_tools/README.md](./ai_tools/README.md#updating)), and restarts ntfy's notifier on the new version. It lists failed stages and returns 1.
+`upgrade` runs [`scripts/upgrade.sh`](scripts/upgrade.sh) from the dotfiles checkout or worktree you're in, else the [recorded checkout](#where-the-repo-lives). `just upgrade` uses the checkout that holds the justfile. Either updates apt, Homebrew, App Store apps, vim and tmux plugins to their pins, Vicinae and its GNOME extension, mise tools, global npm packages, uv tools, Rust, and the AI tools (`upgrade-ai-tools`, see [ai_tools/README.md](./ai_tools/README.md#updating)), and restarts ntfy's notifier on the new version. It ends with the [versions this repo pins](#updating-the-repos-pins) that are behind. It lists failed stages and returns 1.
 
 It updates every app Homebrew installed, including the ones that update themselves. On the laptop, it quits a running app, updates it, and opens it again in the background. Chrome reopens with its **On startup** setting, so set it to **Continue where you left off** to keep your tabs, and OrbStack stops its containers and machines while it restarts. Ghostty, likely the terminal `upgrade` runs in, is never quit, and neither is an app that doesn't quit within 20 seconds, such as one asking to save: `upgrade` names those in one line, such as `Running, so not updated: Ghostty.`, so quit them and run it again. The AI tools' apps update only when closed, since T3 Code may be running the session you're in.
 
@@ -539,14 +540,24 @@ It updates every app Homebrew installed, including the ones that update themselv
 - Don't run `brew bundle cleanup`: the Brewfile lists no casks, so it uninstalls them all.
 - To update configs, pull and re-run `bash setup.sh`.
 
+### Updating the repo's pins
+
+`upgrade` only lists what's behind in the repo, since each change needs a review and a commit. To make the changes, run `upgrade-repo` (or `just upgrade-repo`) in a branch or worktree of the repo. `upgrade-repo --check` prints the same list as `upgrade`. It covers:
+
+- The vim and tmux plugins, vim-plug, and the Go tools vim-go installs.
+- The Ubuntu Stream Deck's packages, within the major versions in `stream-deck/linux/package.json`.
+- The shellcheck, yq, and mise that CI downloads, with their checksums. Dependabot updates the pinned actions.
+- The skills' upstream repos. The skills are modified copies, so it only links the new commits. Port what's useful, then move the commit in [`ai_tools/skills/upstream.lock`](ai_tools/skills/upstream.lock).
+
+Releases of the CI tools and the Stream Deck's packages wait 7 days, so a compromised one is usually pulled first. Plugins move to their newest commit, so check their diffs through the links it prints. After merging, pull and run `bash setup.sh vim tmux stream-deck skills` on each machine.
+
 ## Maintenance
 
 - `just copy-back [dry-run]` copies installed configs that differ back into the repo for review with `git diff`. It skips repo files with uncommitted changes.
 - `just clean-caches` lists build and download caches with their sizes: Go's build cache, the pnpm store, npm's cache, Homebrew's downloads, Playwright's browsers, and PyTorch's downloads. Once you confirm, it clears them; `dry-run` stops after the list. pnpm keeps the packages your projects use. Each cache refills on next use.
 - Add hand-installed packages to `homebrew/Brewfile`, or to `CASKS`, `MAS_APPS`, or `UBUNTU_CASKS` in `homebrew/install.sh`.
-- `just bump-plugins` moves the vim and tmux plugin pins and vim-plug to their latest versions. Commit, then re-run `bash setup.sh vim tmux` on each machine.
+- `just upgrade-repo` [updates the repo's pins](#updating-the-repos-pins).
 - To change the Stream Deck's keys, edit `stream-deck/com.gpahal.dotfiles.sdPlugin/layout.json`, run `bash stream-deck/build-profile.sh`, and commit both. Then re-run `bash setup.sh stream-deck` on each machine. On the laptop, accept Stream Deck's prompt for each changed profile, pressing **Overview** for the **System** profile.
-- To update the Ubuntu Stream Deck's packages, run `pnpm update` in `stream-deck/linux`, commit `pnpm-lock.yaml`, and re-run `bash setup.sh stream-deck`.
 - The manual steps live in `manual-steps/steps.sh` and `ai_tools/manual-steps/steps.sh`, each with the check that tells it's done. After editing one, run `just manual-steps-doc`, which rewrites the READMEs' Manual steps lists.
 - [AGENTS.md](./AGENTS.md) covers adding steps, `just check`, and `just test`.
 

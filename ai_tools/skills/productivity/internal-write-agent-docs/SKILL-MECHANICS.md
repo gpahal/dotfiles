@@ -17,11 +17,11 @@ Codex reads `name` and `description` and ignores the other fields below, which a
 - `argument-hint`: the hint autocomplete shows for the arguments, such as `[spec-path]`.
 - `allowed-tools`: tools that run without a permission prompt during the turn that invokes the skill, such as `Bash(git add *) Bash(git commit *)`. The grant clears at the user's next message, and it restricts nothing: other tools stay available under the normal permission rules.
 - `context: fork`: runs the skill as a sub-agent whose prompt is the skill body. The sub-agent doesn't see the conversation, so the body must carry the whole task, and a reference-only skill gives it nothing to do. `agent` picks the sub-agent type. It runs in the background unless `background: false` is set.
-- `model` and `effort`: the model and effort level for the rest of the turn, or for the forked sub-agent with `context: fork`. Codex ignores both, so a skill that needs a model for its own sub-agents names it in the body.
+- `model` and `effort`: the model and effort level for the rest of the turn, or for the forked sub-agent with `context: fork`. Without a fork, `model` applies only when the user types `/name`: a skill Claude starts keeps the session's model. Codex ignores both, so a skill that needs a model for its own sub-agents names it in the body.
 
 Two substitutions work in the body, in Claude Code only:
 
-- `$ARGUMENTS` becomes the text typed after the skill name, and `$0`, `$1`, … its shell-quoted words. With no placeholder, Claude Code appends `ARGUMENTS: <text>` to the body. Codex documents no substitution, so word the body to work either way: "If the user passed arguments, …".
+- `$ARGUMENTS` becomes the text typed after the skill name, and `$0` to `$9` its shell-quoted words, with `$ARGUMENTS[10]` and up for later ones. Write a literal `$1` as `\$1`. With no placeholder, Claude Code appends `ARGUMENTS: <text>` to the body. Codex documents no substitution, so word the body to work either way: "If the user passed arguments, …".
 - `${CLAUDE_SKILL_DIR}` becomes the skill's own directory, so a bundled script runs from any working directory: `${CLAUDE_SKILL_DIR}/scripts/<script>.sh`. Codex lists each skill's `SKILL.md` path, so there the agent resolves the same relative path against that.
 
 ## agents/openai.yaml

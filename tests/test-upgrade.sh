@@ -72,7 +72,7 @@ stub_uname Darwin
 upgrade_run() {
     : > "$STUB_LOG"
     PATH="$HOME/.local/bin:$STUB_DIR:/usr/bin:/bin" \
-        "$BASH" -c 'source "$1/scripts/upgrade.sh"; "${@:2}"' bash "$REPO_DIR" "$@"
+        "$BASH" -c 'source "$1/scripts/upgrade.sh"; UPGRADE_REPO=/dev/null; "${@:2}"' bash "$REPO_DIR" "$@"
 }
 
 # DOTFILES_DIR points elsewhere: upgrade finds the Brewfile from its own path

@@ -60,7 +60,7 @@ Start with one read-only pass. You'll get the scope, findings, evidence and gaps
 /code-review uncommitted
 ```
 
-For a consequential change, ask independent reviewers to verify each fix. This sends trusted inputs to the council and leaves fixes local.
+For a consequential change, ask independent reviewers to verify each fix. This sends trusted inputs to two reviewers from companies other than your agent's and leaves fixes local.
 
 ```text
 /code-review --council --loop --fix since main

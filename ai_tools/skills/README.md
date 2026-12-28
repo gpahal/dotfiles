@@ -1,6 +1,6 @@
 # Skills
 
-Agent skills for Claude Code, Codex, and Antigravity: [engineering](./engineering/README.md) and [productivity](./productivity/README.md). `bash ai_tools/setup.sh skills` installs them ([details](../README.md#skills)).
+Agent skills for Claude Code, Codex, and Antigravity: [engineering](./engineering/README.md) and [productivity](./productivity/README.md). `bash setup.sh skills` installs them ([details](../README.md#skills)).
 
 | You want to | Ask for | Where it stops |
 | --- | --- | --- |

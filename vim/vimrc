@@ -7,7 +7,7 @@ if filereadable(s:plug)
         \| endif
     augroup END
 
-    " just bump-plugins moves the pins
+    " just upgrade-repo moves the pins
     call plug#begin('~/.vim/plugged')
     Plug 'tpope/vim-sensible', { 'commit': '0ce2d843d6f588bb0c8c7eec6449171615dc56d9' }
 
@@ -21,12 +21,12 @@ if filereadable(s:plug)
             break
         endif
     endfor
-    Plug 'junegunn/fzf.vim', { 'commit': '023de3c0e158ff9c2b0992175af10be97c2f2158' }
+    Plug 'junegunn/fzf.vim', { 'commit': 'fe5f1fd45418c1a4d905f44a59357008058cc789' }
 
     Plug 'airblade/vim-gitgutter', { 'commit': '90b75207bd9b55d8ac4af15f72b4e935462014d0' }
     Plug 'tpope/vim-fugitive', { 'commit': '3b753cf8c6a4dcde6edee8827d464ba9b8c4a6f0' }
 
-    Plug 'christoomey/vim-tmux-navigator', { 'commit': 'e41c431a0c7b7388ae7ba341f01a0d217eb3a432' }
+    Plug 'christoomey/vim-tmux-navigator', { 'commit': 'fb217852efb294a50a10507fc8d53709696b6e23' }
 
     Plug 'tpope/vim-commentary', { 'commit': '64a654ef4a20db1727938338310209b6a63f60c9' }
     Plug 'tpope/vim-surround', { 'commit': '3d188ed2113431cf8dac77be61b842acb64433d9' }
@@ -34,12 +34,12 @@ if filereadable(s:plug)
     Plug 'jiangmiao/auto-pairs', { 'commit': '39f06b873a8449af8ff6a3eee716d3da14d63a76' }
     Plug 'andymass/vim-matchup', { 'commit': '0106b1afd4a2f7e1098037b5ceb161bab7471088' }
 
-    Plug 'vim-airline/vim-airline', { 'commit': '8dc1bd0a116de527f6bc58c1d04386ba357c624f' }
+    Plug 'vim-airline/vim-airline', { 'commit': 'cc4dc1e997ba91f3f104e18c6afbfae9bf2960b2' }
     Plug 'vim-airline/vim-airline-themes', { 'commit': '77aab8c6cf7179ddb8a05741da7e358a86b2c3ab' }
 
     " The vim step installs the tools :GoInstallBinaries would
-    Plug 'fatih/vim-go', { 'commit': '47694979496d4bf2e90ce75d95f1dec3f41cbefb' }
-    Plug 'rust-lang/rust.vim', { 'commit': '889b9a7515db477f4cb6808bef1769e53493c578' }
+    Plug 'fatih/vim-go', { 'commit': 'dc62233ac674b6982ad7f9c5f04871918afd51fc' }
+    Plug 'rust-lang/rust.vim', { 'commit': '2beee60144703b574fd95adaa07e0dfd83e71006' }
     call plug#end()
 endif
 

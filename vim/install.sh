@@ -60,7 +60,7 @@ pin_vim_plugins() {
 }
 
 # "<tool> <package>" for each tool the pinned vim-go's :GoInstallBinaries installs, which
-# just bump-plugins writes
+# just upgrade-repo writes
 VIM_GO_TOOLS="$DOTFILES_DIR/vim/vim-go-tools"
 
 vim_go_packages() {

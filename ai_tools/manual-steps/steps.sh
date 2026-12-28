@@ -49,6 +49,10 @@ MD
     manual_step macos other-notifications --parent notifications --bullet <<'MD'
 Any terminal other than Ghostty.
 MD
+    # The app keeps the picker's choice in no file a script can set or read
+    manual_step macos claude-app-model <<'MD'
+**Claude app model.** In the model picker of a new chat, Cowork task, and Code session, pick the latest Opus at **High** effort. The app remembers your last choice.
+MD
     manual_step macos claude-in-chrome \
         --check claude_in_chrome "Claude in Chrome's extension installed, and claude --chrome run" <<'MD'
 **Claude in Chrome.** See [Browser (Claude in Chrome)](#browser-claude-in-chrome).
@@ -123,6 +127,6 @@ MD
 At the desktop, run `t3 pair` and paste the link in the T3 Code app (**Settings → Connections → Add environment**).
 MD
     manual_step ubuntu claude-app <<'MD'
-**Claude app.** At the desktop, open Claude and sign in.
+**Claude app.** At the desktop, open Claude and sign in. In the model picker of a new chat, Cowork task, and Code session, pick the latest Opus at **High** effort, which the app remembers.
 MD
 }

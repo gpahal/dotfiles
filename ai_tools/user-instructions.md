@@ -9,11 +9,11 @@
 ## Tests
 
 - Run only checks relevant to the change: lint or typecheck the affected files, and run the tests covering the changed behavior and its callers. Don't run a full test suite unless I ask. If targeted tests can't cover a risk, report it.
-- After a fix, rerun only the failing and affected checks. In parallel work, one agent runs shared checks once on the combined changes.
+- After a fix, rerun only the failing and affected checks. Reuse passing results while their inputs are unchanged. In parallel work, one agent runs shared checks once on the combined changes.
 - Never weaken, skip, or delete a test or check to make it pass.
-- Keep the suite small. Extend or replace a test before adding one, and test behavior callers depend on through a public interface. Keep a bug's reproduction only if no other test covers it. Delete redundant or obsolete tests and name them in your report.
-- A repo's test setup should let you run a single test file or test, and each test should pass when run alone. If it doesn't, don't fall back to the full suite: say what you couldn't check, and advise how to add granular runs. `AGENTS.md` or `CLAUDE.md` gives the commands to run one test file and every check.
-- Run builds, simulations, benchmarks, and full suites as `heavy -- <cmd>`, with at most `HEAVY_CPUS` parallel workers in total. `Killed` or exit code 137 means a command hit a memory cap: rerun it as `heavy --mem <size> -- <cmd>` or shrink it.
+- Keep the suite small. Extend or replace a test before adding one, and test behavior callers depend on through a public interface. Confirm a bug fix with its reproduction, and keep that as a test only if no other covers it. Delete redundant or obsolete tests and name them in your report.
+- A repo's test setup should let you run a single test file or test, and each test should pass when run alone. If it doesn't, don't fall back to the full suite: say what you couldn't check, and advise how to add granular runs. Keep the commands to run one test file and every check in its `AGENTS.md` or `CLAUDE.md`, when it has one.
+- Run a heavy command, such as a build, simulation, benchmark, or full suite, as `heavy -- <cmd>`, with at most `HEAVY_CPUS` parallel workers in total. `Killed` or exit code 137 means a command hit a memory cap: rerun it as `heavy --mem <size> -- <cmd>` or shrink it.
 
 ## Approval and Git
 

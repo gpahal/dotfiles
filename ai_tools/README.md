@@ -89,6 +89,8 @@ The Claude app opens at login through a LaunchAgent **(script)**, with no menu b
 
 On Ubuntu it installs from Anthropic's apt repo, so `apt upgrade` updates it, and its own **open at login** setting is on **(script)**. The settings are the same, without quick entry, since GNOME uses Alt+Space for the window menu. Computer use and dictation aren't on Linux.
 
+Its default model is Opus at high effort. No settings file holds it, so you pick it once in the app (see [Manual steps](#manual-steps)).
+
 ## Codex
 
 The CLI installs with brew **(script)**, and notifies in Ghostty with no config.
@@ -218,12 +220,13 @@ One T3 Code server runs as a service, so the laptop and phone share it. Never st
 3. **Notifications.** In **System Settings → Notifications**, allow notifications with the **Persistent** style for:
    - Claude and T3 Code. `manual-steps` opens the ones it can tell aren't set.
    - Any terminal other than Ghostty.
-4. **Claude in Chrome.** See [Browser (Claude in Chrome)](#browser-claude-in-chrome).
-5. **Claude Code computer use.** Per project, see [Computer use](#computer-use).
-6. **T3 Code phone app.** See [Mobile](#mobile).
-7. **Claude phone app.** Install it, sign in, and allow notifications.
-8. **Training opt-outs.** See [Privacy](#privacy).
-9. **GitHub repositories.** Enable **Allow squash merging** in each, and **Allow auto-merge** if you use it.
+4. **Claude app model.** In the model picker of a new chat, Cowork task, and Code session, pick the latest Opus at **High** effort. The app remembers your last choice.
+5. **Claude in Chrome.** See [Browser (Claude in Chrome)](#browser-claude-in-chrome).
+6. **Claude Code computer use.** Per project, see [Computer use](#computer-use).
+7. **T3 Code phone app.** See [Mobile](#mobile).
+8. **Claude phone app.** Install it, sign in, and allow notifications.
+9. **Training opt-outs.** See [Privacy](#privacy).
+10. **GitHub repositories.** Enable **Allow squash merging** in each, and **Allow auto-merge** if you use it.
 
 ### Ubuntu
 
@@ -243,7 +246,7 @@ Over SSH, logins print a link to open on the laptop.
    - In T3 Code on the laptop, open the service's **Settings** and sign in to Antigravity. T3 Code keeps this login apart from `agy`'s.
    - After an agent first opens T3 Code's browser, re-run `bash setup.sh t3-code`. If it says the browser needs root, check `~/.local/bin/t3` is yours, then `sudo ~/.local/bin/t3 browser setup`.
    - At the desktop, run `t3 pair` and paste the link in the T3 Code app (**Settings → Connections → Add environment**).
-8. **Claude app.** At the desktop, open Claude and sign in.
+8. **Claude app.** At the desktop, open Claude and sign in. In the model picker of a new chat, Cowork task, and Code session, pick the latest Opus at **High** effort, which the app remembers.
 
 ## Check it works
 

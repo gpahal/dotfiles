@@ -416,12 +416,13 @@ osascript -e 'do shell script "rm /etc/pam.d/sudo_local" with administrator priv
 36. **Notifications.** In **System Settings → Notifications**, allow notifications with the **Persistent** style for:
     - Claude and T3 Code. `manual-steps` opens the ones it can tell aren't set.
     - Any terminal other than Ghostty.
-37. **Claude in Chrome.** See [Browser (Claude in Chrome)](./ai_tools/README.md#browser-claude-in-chrome).
-38. **Claude Code computer use.** Per project, see [Computer use](./ai_tools/README.md#computer-use).
-39. **T3 Code phone app.** See [Mobile](./ai_tools/README.md#mobile).
-40. **Claude phone app.** Install it, sign in, and allow notifications.
-41. **Training opt-outs.** See [Privacy](./ai_tools/README.md#privacy).
-42. **GitHub repositories.** Enable **Allow squash merging** in each, and **Allow auto-merge** if you use it.
+37. **Claude app model.** In the model picker of a new chat, Cowork task, and Code session, pick the latest Opus at **High** effort. The app remembers your last choice.
+38. **Claude in Chrome.** See [Browser (Claude in Chrome)](./ai_tools/README.md#browser-claude-in-chrome).
+39. **Claude Code computer use.** Per project, see [Computer use](./ai_tools/README.md#computer-use).
+40. **T3 Code phone app.** See [Mobile](./ai_tools/README.md#mobile).
+41. **Claude phone app.** Install it, sign in, and allow notifications.
+42. **Training opt-outs.** See [Privacy](./ai_tools/README.md#privacy).
+43. **GitHub repositories.** Enable **Allow squash merging** in each, and **Allow auto-merge** if you use it.
 
 ### Ubuntu
 
@@ -479,7 +480,7 @@ Once:
     - In T3 Code on the laptop, open the service's **Settings** and sign in to Antigravity. T3 Code keeps this login apart from `agy`'s.
     - After an agent first opens T3 Code's browser, re-run `bash setup.sh t3-code`. If it says the browser needs root, check `~/.local/bin/t3` is yours, then `sudo ~/.local/bin/t3 browser setup`.
     - At the desktop, run `t3 pair` and paste the link in the T3 Code app (**Settings → Connections → Add environment**).
-29. **Claude app.** At the desktop, open Claude and sign in.
+29. **Claude app.** At the desktop, open Claude and sign in. In the model picker of a new chat, Cowork task, and Code session, pick the latest Opus at **High** effort, which the app remembers.
 
 When needed:
 

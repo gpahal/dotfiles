@@ -26,10 +26,10 @@ set -euo pipefail
 # Nested jobs share the outer reservation and can reduce their worker counts.
 #
 # A job whose command has no peak on record reserves its --mem, and any other half more than the
-# highest of the last LEARN_KEEP, up to its --mem, which stays the cap. Waiting jobs look again every
-# second, and as they start. Once a job has run SETTLE seconds, it reserves half more than its own
-# peak so far, but no less than that recorded peak, since the command may grow late again. While it
-# runs it counts for what it uses, once that's more. Peaks are in $HEAVY_DIR/peaks, by the command
+# highest of the last LEARN_KEEP, up to its --mem, which stays the cap. A waiting job's is
+# worked out as the line is read. Once a job has run SETTLE seconds, it reserves half more than its
+# own peak so far, but no less than that recorded peak, since the command may grow late again. While
+# it runs it counts for what it uses, once that's more. Peaks are in $HEAVY_DIR/peaks, by the command
 # without its paths and numbers.
 #
 # A job is a directory in $HEAVY_DIR/queue, moved to run/ when it starts, named by a number above
@@ -156,18 +156,18 @@ now() {
     date +%s
 }
 
-# read_job <job dir>: sets JOB_MEM (its cap), JOB_RESERVE, JOB_USED, JOB_EXPECT, JOB_CPUS, JOB_SINCE,
+# read_job <job dir>: sets JOB_MEM (its cap), JOB_RESERVE, JOB_USED, JOB_KEY, JOB_CPUS, JOB_SINCE,
 # JOB_CPULIST, JOB_SCOPE, JOB_PID and JOB_CMD from its files; fails for a job that hasn't written one
 # yet. No forks, since the oldest waiting job reads them all on every poll.
 read_job() {
     local key value
-    JOB_MEM="" JOB_RESERVE="" JOB_USED="" JOB_PID="" JOB_CPUS="" JOB_SINCE=0 JOB_CPULIST="" JOB_SCOPE="" JOB_CMD="" JOB_EXPECT=""
+    JOB_MEM="" JOB_RESERVE="" JOB_USED="" JOB_PID="" JOB_CPUS="" JOB_SINCE=0 JOB_CPULIST="" JOB_SCOPE="" JOB_CMD="" JOB_KEY=""
     [ -r "$1/job" ] || return 1
     while IFS='=' read -r key value; do
         case "$key" in
             mem) JOB_MEM="$value" ;;
             reserve) JOB_RESERVE="$value" ;;
-            expect) JOB_EXPECT="$value" ;;
+            key) JOB_KEY="$value" ;;
             pid) JOB_PID="$value" ;;
             cpus) JOB_CPUS="$value" ;;
             since) JOB_SINCE="$value" ;;
@@ -179,10 +179,9 @@ read_job() {
     [ -n "$JOB_MEM" ] && [ -n "$JOB_CPUS" ] || return 1
     { read -r JOB_USED < "$1/used"; } 2>/dev/null || true
     case "$JOB_USED" in '' | *[!0-9]*) JOB_USED=0 ;; esac
-    # Written once these change. A running job's has only the first.
-    { read -r JOB_RESERVE JOB_EXPECT < "$1/reserve"; } 2>/dev/null || true
-    JOB_EXPECT="${JOB_EXPECT:-$UNKNOWN_SECONDS}"
-    JOB_RESERVE="${JOB_RESERVE:-$JOB_MEM}"
+    # What a running job reserves since it settled
+    { read -r JOB_RESERVE < "$1/reserve"; } 2>/dev/null || true
+    case "$JOB_RESERVE" in '' | *[!0-9]*) JOB_RESERVE="$JOB_MEM" ;; esac
     [ "$JOB_USED" -le "$JOB_RESERVE" ] || JOB_RESERVE="$JOB_USED"
 }
 
@@ -321,15 +320,15 @@ enqueue() {
     # Only once it's this job's, since the exit trap removes what it names
     NAME="$name"
     now > "$DIR/beat/$NAME"
-    printf 'mem=%s\nreserve=%s\nexpect=%s\ncpus=%s\nsince=%s\npid=%s\ncmd=%s\n' "$mem" "$reserve" "$expect" "$cpus" "$(now)" $$ "$CMD" \
+    printf 'mem=%s\nreserve=%s\nkey=%s\ncpus=%s\nsince=%s\npid=%s\ncmd=%s\n' "$mem" "$RESERVE" "$KEY" "$cpus" "$(now)" $$ "$CMD" \
         > "$DIR/queue/$NAME/job.tmp"
     mv "$DIR/queue/$NAME/job.tmp" "$DIR/queue/$NAME/job"
 }
 
-# start_job <name> <cpulist>: moves a waiting job to run/, where it finds itself. Fails for one that
-# left the line.
+# start_job <name> <cpulist> <reserve>: moves a waiting job to run/, where it finds itself. Fails for
+# one that left the line. The last reserve line in its file counts.
 start_job() {
-    { printf 'cpulist=%s\nscope=session\n' "$2" >> "$DIR/queue/$1/job"; } 2>/dev/null || return 1
+    { printf 'cpulist=%s\nreserve=%s\nscope=session\n' "$2" "$3" >> "$DIR/queue/$1/job"; } 2>/dev/null || return 1
     retire "$1"
     mv "$DIR/queue/$1" "$DIR/run/$1" 2>/dev/null
 }
@@ -337,16 +336,18 @@ start_job() {
 # Starts every waiting job that may start now, for the oldest one to call. Itself last, since
 # another job is the oldest from then on.
 schedule() {
-    local entry name own="" first reserve cpus t lines=()
+    local entry name own="" own_reserve="" first reserve cpus t lines=()
     t="$(now)"
     running
     measure_room
     for entry in "$DIR"/queue/*; do
         read_job "$entry" || continue
+        # Now, since a copy of its command may have ended since it joined the line
+        learn_waiting
         # Those that have waited PASS sort first, by name
-        first=$((JOB_EXPECT + 1))
+        first=$((EXPECT + 1))
         [ $((t - JOB_SINCE)) -le "$PASS" ] || first=0
-        lines+=("$first ${entry##*/} $JOB_RESERVE $JOB_CPUS")
+        lines+=("$first ${entry##*/} $RESERVE $JOB_CPUS")
     done
     [ "${#lines[@]}" -gt 0 ] || return 0
     while read -r first name reserve cpus; do
@@ -354,43 +355,43 @@ schedule() {
         [ -d "$DIR/queue/$NAME" ] || return 0
         if has_room "$reserve" "$cpus"; then
             if [ "$name" == "$NAME" ]; then
-                own="$FIT_CPULIST"
+                own="$FIT_CPULIST" own_reserve="$reserve"
             else
-                start_job "$name" "$FIT_CPULIST" || continue
+                start_job "$name" "$FIT_CPULIST" "$reserve" || continue
             fi
             count_job "$reserve" "$cpus" "$FIT_CPULIST" "$reserve"
         elif [ "$first" -eq 0 ]; then
             break
         fi
     done <<< "$(printf '%s\n' "${lines[@]}" | LC_ALL=C sort -k1,1n -k2,2)"
-    [ -z "$own" ] || start_job "$NAME" "$own" || true
+    [ -z "$own" ] || start_job "$NAME" "$own" "$own_reserve" || true
 }
 
-# Sets KEY to the file name of the command's peaks and run times. Worktrees and test numbers differ between runs
-# of the same thing.
+# Sets KEY to the file name of the command's peaks and run times. Worktrees and test numbers differ
+# between runs of the same thing.
 learn_key() {
     KEY="$(printf '%s' "$CMD" | LC_ALL=C sed -E 's#[^[:space:]]*/##g; s/[0-9a-fA-F]{8,}//g; s/[0-9]+//g' |
         LC_ALL=C cut -c 1-60 | cksum | tr ' ' -)"
 }
 
-# recent <file>: sets RECENT to the last LEARN_KEEP numbers in it
+# recent <file>: sets RECENT to the last LEARN_KEEP numbers in it. A leading 0 would make one octal.
 recent() {
     local n i
     RECENT=()
     while read -r n; do
-        case "$n" in '' | *[!0-9]*) ;; *) RECENT+=("$n") ;; esac
+        case "$n" in '' | 0?* | *[!0-9]* | ???????????????????*) ;; *) RECENT+=("$n") ;; esac
     done 2>/dev/null < "$1" || true
     i=$((${#RECENT[@]} - LEARN_KEEP))
     [ "$i" -le 0 ] || RECENT=("${RECENT[@]:$i}")
 }
 
-# learned <mem>: sets LEARN_PEAK, the command's highest recent peak or 0, RESERVE, what to reserve for
-# a job capped at that, and EXPECT, the seconds it may run. No forks, since every waiting job calls it
-# each second.
+# learned <key> <mem>: sets LEARN_PEAK, the command's highest recent peak or 0, RESERVE, what to
+# reserve for a job capped at that, and EXPECT, the seconds it may run. No forks, since the oldest
+# waiting job calls it for each one on every poll.
 learned() {
     local n i j
     EXPECT="$UNKNOWN_SECONDS"
-    recent "$DIR/times/$KEY"
+    recent "$DIR/times/$1"
     if [ "${#RECENT[@]}" -gt 0 ]; then
         i=1
         while [ "$i" -lt "${#RECENT[@]}" ]; do
@@ -404,13 +405,21 @@ learned() {
         done
         EXPECT="${RECENT[${#RECENT[@]} / 2]}"
     fi
-    LEARN_PEAK=0 RESERVE="$1"
-    recent "$DIR/peaks/$KEY"
+    LEARN_PEAK=0 RESERVE="$2"
+    recent "$DIR/peaks/$1"
     [ "${#RECENT[@]}" -gt 0 ] || return 0
     for n in "${RECENT[@]}"; do
         [ "$n" -le "$LEARN_PEAK" ] || LEARN_PEAK="$n"
     done
-    margin "$LEARN_PEAK" "$1"
+    # Killed for memory last time, so its peaks only say what it needs at least
+    [ ! -e "$DIR/peaks/$1.killed" ] || return 0
+    margin "$LEARN_PEAK" "$2"
+}
+
+# learned for the waiting job that read_job read. One from an older heavy has no key.
+learn_waiting() {
+    RESERVE="$JOB_RESERVE" EXPECT="$UNKNOWN_SECONDS"
+    [ -z "$JOB_KEY" ] || learned "$JOB_KEY" "$JOB_MEM"
 }
 
 # margin <bytes> <mem>: sets RESERVE to half more, at least LEARN_MIN and at most the cap
@@ -420,21 +429,17 @@ margin() {
     [ "$RESERVE" -le "$2" ] || RESERVE="$2"
 }
 
-# write_reserve <job dir> <bytes> [<seconds it may run>]: nothing when the job has moved. In place, since a job that catches the
-# file empty counts the cap, and bash 5.3 prints an error of its own when run_job forks an mv so early.
-write_reserve() {
-    { echo "$2${3:+ $3}" > "$1/reserve"; } 2>/dev/null || true
-}
-
-# settle <name> <mem> <peak>: has a job that has run long enough reserve by its own peak so far. Uses
-# LEARN_PEAK, and SECONDS since the job started.
+# settle <name> <mem> <peak>: has a job that has run long enough reserve by its own peak so far, or its
+# command's highest recent one. Without a peak nothing says it's small. Uses KEY, and SECONDS since
+# the job started. Written in place, since a job that catches the file empty counts the cap.
 settle() {
-    case "$3" in '' | *[!0-9]*) return 0 ;; esac
+    case "$3" in '' | 0* | *[!0-9]*) return 0 ;; esac
     [ "$SECONDS" -ge "$SETTLE" ] || return 0
+    learned "$KEY" "$2"
     margin "$3" "$2"
     [ "$RESERVE" -ge "$LEARN_PEAK" ] || RESERVE="$LEARN_PEAK"
     [ "$RESERVE" -le "$2" ] || RESERVE="$2"
-    write_reserve "$DIR/run/$1" "$RESERVE"
+    { echo "$RESERVE" > "$DIR/run/$1/reserve"; } 2>/dev/null || true
 }
 
 # record <file> <number> <name>: adds it, and drops all but the latest once there are many
@@ -446,14 +451,17 @@ record() {
         { tail -n "$LEARN_KEEP" "$1" > "$1.$3" && mv "$1.$3" "$1"; }
 }
 
-# learn <key> <peak> <status> <name> <reserve> <seconds>: records the run time, unless a signal ended
-# the job, and the peak. A run that failed early says little of the peak, so that counts only when it
-# used more than the job reserved at its start.
+# learn <key> <peak> <status> <name> <reserve> <seconds> <killed>: records the run time, unless a signal
+# ended the job, and the peak. A run that failed early says little of the peak, so that counts only
+# when it used more than the job reserved at its start, or the job was killed for its memory. Then the
+# command reserves its --mem until a run ends well.
 learn() {
     [ "$3" -gt 128 ] || record "$DIR/times/$1" "$6" "$4"
+    ! "$7" || : > "$DIR/peaks/$1.killed"
     case "$2" in '' | *[!0-9]*) return 0 ;; esac
-    [ "$3" -eq 0 ] || [ "$2" -gt "$5" ] || return 0
+    [ "$3" -eq 0 ] || [ "$2" -gt "$5" ] || "$7" || return 0
     record "$DIR/peaks/$1" "$2" "$4"
+    [ "$3" -ne 0 ] || "$7" || rm -f "$DIR/peaks/$1.killed"
 }
 
 # free_cpus <n>: prints the n lowest CPUs no running job holds, comma-separated; fails when fewer
@@ -506,8 +514,9 @@ show_status() {
     done
     for entry in "$DIR"/queue/*; do
         read_job "$entry" || continue
+        learn_waiting
         queue_lines+=("$(printf '%-8s %6s %3s CPUs %5ss  %-7s  %s' waiting \
-            "$(human "$JOB_RESERVE")" "$JOB_CPUS" "$((t - JOB_SINCE))" - "$JOB_CMD")")
+            "$(human "$RESERVE")" "$JOB_CPUS" "$((t - JOB_SINCE))" - "$JOB_CMD")")
     done
     echo "Budget: $(human "$BUDGET") and $TOTAL_CPUS CPUs. Reserved: $(human "$RUN_MEM") and $RUN_CPUS CPUs. Docker's containers: $(human "$(docker_mem)")."
     measure_room
@@ -623,6 +632,7 @@ note_cpus() {
     [ $((tenths * 2)) -lt $(($1 * 10)) ] || return 0
     ask=$(((tenths * 5 / 4 + 9) / 10))
     [ "$ask" -ge 1 ] || ask=1
+    [ "$ask" -lt "$1" ] || return 0
     say "this job booked $1 CPUs and used $((tenths / 10)).$((tenths % 10)) on average. Unless it needs more at times, run it with --cpus $ask next time, so that others wait less."
 }
 
@@ -665,8 +675,8 @@ beat() {
     [ -d "$DIR/queue/$name" ] || [ -d "$DIR/run/$name" ] || rm -f "$DIR/beat/$name" "$DIR/beat/$name.$self"
 }
 
-# start_beat <name> <cgroup> [<mem>]: sets beat_pid. From a subshell that ends, so bash doesn't report the
-# kill as it does its own child's. No inherited output: a caller reading the job's would wait on it.
+# start_beat <name> <cgroup> [<mem>]: sets beat_pid. From a subshell that ends, so bash doesn't report
+# the kill as it does its own child's. No inherited output: a caller reading the job's would wait on it.
 start_beat() {
     beat_pid="$(beat "$1" "$2" "${3:-}" < /dev/null > /dev/null 2>&1 & echo "$!")"
 }
@@ -699,14 +709,12 @@ finish_job() {
 # admitted job, in its scope when capped is true. Runs the command as a child, to drop the job and
 # say why the kernel killed it after.
 run_job() {
-    local name="$1" mem="$2" cpus="$3" capped="$4" status=0 cgroup="" kills=0 over="" peak
+    local name="$1" mem="$2" cpus="$3" capped="$4" status=0 cgroup="" kills=0 over="" peak killed=false
     local queued="$5" metrics="$6" key="$7" beat_pid="$8" watch_pid="" reserve
     shift 8
     KEY="$key"
-    # Again, since a copy of the command may have ended just before this one started
-    learned "$mem"
-    reserve="$RESERVE"
-    write_reserve "$DIR/run/$name" "$reserve"
+    reserve="$mem"
+    ! read_job "$DIR/run/$name" || reserve="$JOB_RESERVE"
     SECONDS=0
     ! "$capped" || cgroup="$(own_cgroup)"
     # The beat from before the exec is in the caller's session, and ends with it
@@ -730,16 +738,19 @@ run_job() {
     fi
     if "$capped"; then
         kills="$(awk '$1 == "oom_kill" { print $2 }' "$cgroup/memory.events" 2>/dev/null)" || kills=0
-        [ "${kills:-0}" -eq 0 ] ||
+        if [ "${kills:-0}" -gt 0 ]; then
+            killed=true
             say "the kernel killed $kills of this job's processes for memory: its limit is $(human "$mem"). Rerun it with a larger --mem, or shrink it."
+        fi
     elif { read -r over < "$DIR/run/$name/over"; } 2>/dev/null; then
+        killed=true
         say "killed this job for memory: it used $(human "$over") and its limit is $(human "$mem"). Rerun it with a larger --mem, or shrink it."
     elif [ "$status" -eq 137 ]; then
         say "the job was killed, which is what running out of memory looks like. systemd wasn't reachable, so only the caller's own limits capped it."
     fi
     ! "$capped" || note_cpus "$cpus"
     peak="$(job_peak)"
-    learn "$key" "$peak" "$status" "$name" "$reserve" "$SECONDS" 2>/dev/null || true
+    learn "$key" "$peak" "$status" "$name" "$reserve" "$SECONDS" "$killed" 2>/dev/null || true
     if [ -n "$metrics" ]; then
         write_metrics "$peak" || say "could not save metrics"
     fi
@@ -841,8 +852,8 @@ if "$fits"; then
 fi
 
 learn_key
-learned "$mem"
-reserve="$RESERVE" expect="$EXPECT"
+# For status, and a heavy from before this one that schedules it
+learned "$KEY" "$mem"
 NAME=""
 trap '[ -z "$NAME" ] || { retire "$NAME"; rm -rf "$DIR/queue/$NAME" "$DIR/run/$NAME" "$DIR/beat/$NAME"; }' EXIT
 trap 'exit 129' HUP
@@ -855,25 +866,17 @@ start_beat "$NAME" ""
 
 # A poll forks only its sleep until the job is the oldest. The oldest drops dead jobs every second, and
 # the others every 5, in case it's the dead one.
-reaped=-5 looked=-1 said=-28 QUEUE_HEAD=""
+reaped=-5 said=-28 QUEUE_HEAD="" started=false
 SECONDS=0
 while :; do
     if [ $((SECONDS - reaped)) -ge 5 ] || { [ "$QUEUE_HEAD" == "$NAME" ] && [ "$SECONDS" -ne "$reaped" ]; }; then
         reap
         reaped="$SECONDS"
     fi
-    if [ "$SECONDS" -ne "$looked" ]; then
-        looked="$SECONDS"
-        learned "$mem"
-        if [ "$RESERVE $EXPECT" != "$reserve $expect" ]; then
-            reserve="$RESERVE" expect="$EXPECT"
-            write_reserve "$DIR/queue/$NAME" "$reserve" "$expect"
-        fi
-    fi
     # In this order, since a start moves it from the first to the second. In neither, it was dropped
     # as dead after a long stall, and joins the line again.
     if [ ! -d "$DIR/queue/$NAME" ]; then
-        [ ! -d "$DIR/run/$NAME" ] || break
+        [ ! -d "$DIR/run/$NAME" ] || { started=true; break; }
         # The old beat ends with its directory
         enqueue
         start_beat "$NAME" ""
@@ -881,16 +884,19 @@ while :; do
     queue_head
     if [ "$QUEUE_HEAD" == "$NAME" ]; then
         schedule
-        [ ! -d "$DIR/run/$NAME" ] || break
+        [ ! -d "$DIR/run/$NAME" ] || { started=true; break; }
     fi
     # First after 2 seconds, since most waits are for a turn that comes at once
     if [ $((SECONDS - said)) -ge 30 ]; then
         running
-        say "waiting for $(human "$reserve") and $cpus CPUs: $RUN_COUNT running, $(queue_position "$NAME") joined the line earlier (heavy status lists them)"
+        learned "$KEY" "$mem"
+        say "waiting for $(human "$RESERVE") and $cpus CPUs: $RUN_COUNT running, $(queue_position "$NAME") joined the line earlier (heavy status lists them)"
         said="$SECONDS"
     fi
     if [ "$QUEUE_HEAD" == "$NAME" ] || [ "$SECONDS" -lt "$EAGER" ]; then sleep "$POLL"; else sleep 1; fi
 done
+# An arithmetic error on a garbled file ends the loop but not the script
+"$started" || die "couldn't read the queue in $DIR"
 read_job "$DIR/run/$NAME" || true
 cpulist="$JOB_CPULIST"
 queued="$SECONDS"

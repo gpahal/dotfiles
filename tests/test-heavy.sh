@@ -197,6 +197,8 @@ EOF
 touch "$marks/learn-go"
 assert_exit 0 "$HEAVY" --mem 40G -- sh "$SANDBOX/learn"
 rm "$marks/learn-go" "$marks/learning"
+# A garbled line doesn't count, and doesn't start the job past the line
+for file in "$HEAVY_DIR"/peaks/* "$HEAVY_DIR"/times/*; do echo 08 >> "$file"; done
 : > "$STUB_LOG"
 "$HEAVY" --mem 40G -- sh "$SANDBOX/learn" &
 wait_for test -e "$marks/learning" || fail "the command with peaks on record didn't start"
@@ -282,11 +284,29 @@ printf 'low 0\noom 3\noom_kill 2\n' > "$SANDBOX/cgroup/memory.events"
 # shellcheck disable=SC2016 # expanded by the job's shell
 assert_exit 137 "$HEAVY" --mem 2G -- sh -c 'kill -9 $$'
 assert_contains "$RUN_OUTPUT" "the kernel killed 2 of this job's processes for memory"
+# Its peak then says only what the command needs at least, so the rerun reserves its --mem
+assert_exit 0 "$HEAVY" --mem 2G -- sh "$SANDBOX/learn"
+echo "oom_kill 0" > "$SANDBOX/cgroup/memory.events"
+rm "$marks/learn-go" "$marks/learning"
+"$HEAVY" --mem 40G -- sh "$SANDBOX/learn" &
+wait_for test -e "$marks/learning" || fail "the rerun after a memory kill didn't start"
+reserved 40.0G || fail "the rerun after a memory kill didn't reserve its --mem"
+touch "$marks/learn-go"
+wait
 
 # systemd out of reach, as in Codex's sandbox: the job still runs
 stub systemd-run 'exit 1'
 assert_exit 0 "$HEAVY" -- echo uncapped
 assert_contains "$RUN_OUTPUT" "uncapped"
+# One whose memory can't be read keeps its reservation
+stub ps 'exit 1'
+HEAVY_WATCH=0.1 HEAVY_SETTLE=0 "$HEAVY" --mem 40G -- sh -c "$(hold unread)" 2> /dev/null &
+wait_for test -e "$marks/unread" || fail "the job whose memory can't be read didn't start"
+sleep 0.5
+reserved 40.0G || fail "a job whose memory can't be read gave its reservation back"
+touch "$marks/unread-go"
+wait
+rm "$STUB_DIR/ps"
 unset HEAVY_CGROUP
 
 # heavy status tags slice vs session jobs and counts only in-session reservations against session cap

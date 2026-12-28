@@ -263,7 +263,8 @@ list_skill_changes() {
         elif [ "$new" == "$old" ]; then
             echo "  $repo: unchanged"
         else
-            echo "  $repo $path: ${old:0:7} -> ${new:0:7}, https://github.com/$repo/compare/$old...$new"
+            # The path's history, since a comparison of a big repo buries its few changes
+            echo "  $repo $path: ${old:0:7} -> ${new:0:7}, https://github.com/$repo/commits/$new/$path"
         fi
     done < <(awk '!/^#/ && NF' "$SKILLS_LOCK")
     rm -f "$commits"

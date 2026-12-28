@@ -55,7 +55,7 @@ assert_contains "$RUN_OUTPUT" "killed this job for memory"
 assert_exit 0 env HEAVY_WATCH=0.2 "$HEAVY" --mem 1G --metrics "$marks/sample" -- sh -c "$use_memory"
 jq -e '.source == "sampled" and .peak_bytes > 0' "$marks/sample" > /dev/null || fail "missing sampled peak"
 
-# A job that doesn't fit lets those behind it that do pass, but only for its first two minutes
+# A job that doesn't fit lets those behind it that do pass, but only for its first ten minutes
 waiting() {
     [ "$("$HEAVY" status | grep -c '^waiting')" -eq "$1" ]
 }
@@ -72,7 +72,7 @@ assert_exit 0 "$HEAVY" --mem 10G --fits
 assert_exit 0 "$HEAVY" --mem 10G -- touch "$marks/third"
 [ -e "$marks/third" ] && [ ! -e "$marks/second" ] || fail "a small job didn't pass one that has no room"
 for job in "$HEAVY_DIR"/queue/*/job; do
-    sed "s/^since=.*/since=$(($(date +%s) - 121))/" "$job" > "$SANDBOX/job" && mv "$SANDBOX/job" "$job"
+    sed "s/^since=.*/since=$(($(date +%s) - 601))/" "$job" > "$SANDBOX/job" && mv "$SANDBOX/job" "$job"
 done
 assert_exit 1 "$HEAVY" --mem 10G --fits
 "$HEAVY" --mem 10G -- touch "$marks/fourth" 2> /dev/null &
@@ -83,6 +83,27 @@ touch "$marks/release"
 wait
 [ -e "$marks/second" ] && [ -e "$marks/fourth" ] || fail "the waiting jobs didn't run once there was room"
 assert_contains "$("$HEAVY" status)" "No jobs."
+
+# Of the jobs that wait, the one whose command runs shortest starts first, and one with no run on record
+# counts as a minute
+rm -f "$marks/release"
+in_order() {
+    echo "[ -e '$marks/release' ] || $2; echo $1 >> '$marks/order'"
+}
+assert_exit 0 "$HEAVY" -- sh -c "$(in_order slow 'sleep 2')"
+assert_exit 0 "$HEAVY" -- sh -c "$(in_order fast true)"
+rm "$marks/order"
+"$HEAVY" --cpus 8 -- sh -c "touch '$marks/all-cpus'; while [ ! -e '$marks/release' ]; do sleep 0.1; done" &
+wait_for test -e "$marks/all-cpus" || fail "the job on every CPU didn't start"
+"$HEAVY" --cpus 8 -- sh -c "echo new >> '$marks/order'" 2> /dev/null &
+wait_for waiting 1 || fail "the new command didn't join the line"
+"$HEAVY" --cpus 8 -- sh -c "$(in_order slow 'sleep 2')" 2> /dev/null &
+wait_for waiting 2 || fail "the slow command didn't join the line"
+"$HEAVY" --cpus 8 -- sh -c "$(in_order fast true)" 2> /dev/null &
+wait_for waiting 3 || fail "the fast command didn't join the line"
+touch "$marks/release"
+wait
+assert_eq "fast slow new" "$(paste -sd ' ' "$marks/order")" "the order jobs start in"
 
 # Beside a running job, one starts only if a tenth of the memory stays free, and what agent sessions
 # hold over their share comes out of the budget. The running job counts for what it hasn't used yet.
@@ -168,15 +189,13 @@ assert_file_contains "$STUB_LOG" "systemd-run --user --scope --quiet --collect -
 assert_eq '3 12345 0 false' "$(jq -r '"\(.cpus) \(.peak_bytes) \(.exit) \(tostring | contains("capped"))"' "$marks/report")" "private job metrics"
 assert_exit 2 "$HEAVY" --metrics "$marks/report" -- true
 
-# After three runs a command reserves half more than its peak, at least 512M, but its cap stays
+# After one run a command reserves half more than its peak, at least 512M, but its cap stays
 cat > "$SANDBOX/learn" <<EOF
 touch "$marks/learning"
 while [ ! -e "$marks/learn-go" ]; do sleep 0.1; done
 EOF
 touch "$marks/learn-go"
-for i in 1 2 3; do
-    assert_exit 0 "$HEAVY" --mem 40G -- sh "$SANDBOX/learn"
-done
+assert_exit 0 "$HEAVY" --mem 40G -- sh "$SANDBOX/learn"
 rm "$marks/learn-go" "$marks/learning"
 : > "$STUB_LOG"
 "$HEAVY" --mem 40G -- sh "$SANDBOX/learn" &
@@ -186,6 +205,51 @@ assert_file_contains "$STUB_LOG" "-p MemoryMax=$((40 * GIB)) "
 assert_exit 0 "$HEAVY" --mem 50G --fits
 touch "$marks/learn-go"
 wait
+
+# A copy that waits reserves by the peak the first one leaves
+hold() {
+    echo "touch '$marks/$1'; while [ ! -e '$marks/$1-go' ]; do sleep 0.1; done"
+}
+reserved() {
+    grep -qF "Reserved: $1 " <<< "$("$HEAVY" status)"
+}
+"$HEAVY" --mem 30G -- sh -c "$(hold holder)" &
+wait_for test -e "$marks/holder" || fail "the job to hold half the budget didn't start"
+cat > "$SANDBOX/copy" <<EOF
+"$HEAVY" status > "$marks/copy-status"
+$(hold copy)
+EOF
+"$HEAVY" --mem 30G -- sh "$SANDBOX/copy" &
+wait_for test -e "$marks/copy" || fail "the first copy didn't start"
+"$HEAVY" --mem 30G -- sh "$SANDBOX/copy" 2> /dev/null &
+copy=$!
+wait_for waiting 1 || fail "the second copy didn't join the line"
+touch "$marks/copy-go"
+wait "$copy"
+assert_file_contains "$marks/copy-status" "Reserved: 30.5G "
+touch "$marks/holder-go"
+wait
+
+# A running job comes down to half more than its own peak, but not under what its command reached
+# before, which it may again
+export HEAVY_BEAT=0.2 HEAVY_SETTLE=1
+echo $((10 * GIB)) > "$HEAVY_CGROUP/memory.peak"
+hold grower > "$SANDBOX/grower"
+touch "$marks/grower-go"
+assert_exit 0 "$HEAVY" --mem 40G -- sh "$SANDBOX/grower"
+rm "$marks/grower-go"
+echo $((2 * GIB)) > "$HEAVY_CGROUP/memory.peak"
+"$HEAVY" --mem 40G -- sh "$SANDBOX/grower" &
+wait_for reserved 10.0G || fail "a job didn't settle at its command's highest peak"
+touch "$marks/grower-go"
+wait
+"$HEAVY" --mem 40G -- sh -c "$(hold settler)" &
+wait_for reserved 40.0G || fail "a new command didn't reserve its --mem"
+wait_for reserved 3.0G || fail "a new command's job didn't settle by its own peak"
+touch "$marks/settler-go"
+wait
+unset HEAVY_BEAT HEAVY_SETTLE
+echo 12345 > "$HEAVY_CGROUP/memory.peak"
 
 # A job counts for as long as anything in its scope runs, even once heavy is gone
 export HEAVY_BEAT=0.2 HEAVY_STALE=1

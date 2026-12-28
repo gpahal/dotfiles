@@ -23,11 +23,11 @@ concurrency:
 # shellcheck is pinned since versions report different warnings. Ubuntu's yq is a different tool,
 # and brew's can lag the minimum. A version bump needs new hashes.
 env:
-  SHELLCHECK_VERSION: v0.11.0
-  SHELLCHECK_SHA256_LINUX_X86_64: 8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198
-  YQ_VERSION: v4.54.1
-  YQ_SHA256_DARWIN_ARM64: fee511a181bd8b3e6b7da98842b41973bfac8cd3bcd341ed29a584620b5b2844
-  YQ_SHA256_LINUX_AMD64: 8e34fc298390875de416e6a4afcb8cabeceb25d9aa8506c1a2f9353cf702ea5f
+  SHELLCHECK_VERSION: v0.12.0
+  SHELLCHECK_SHA256_LINUX_X86_64: 28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754
+  YQ_VERSION: v4.55.1
+  YQ_SHA256_DARWIN_ARM64: 62907c8dd0e5b1679716271c7f9b1e21f09678f0a2d3b02cbad27d86b3189c13
+  YQ_SHA256_LINUX_AMD64: 6e92be74575f4a03255b0aff9f7fcba37071a26c955387d4f62ca21ed4e190e9
 
 # Explicit bash adds -eo pipefail, so a failed download in a pipe fails its step
 defaults:
@@ -156,8 +156,8 @@ jobs:
         if: runner.os == 'Linux'
         # sshd -T needs /run/sshd, which ssh.socket creates only on the first connection.
         env:
-          MISE_VERSION: v2026.10.19
-          MISE_SHA256_LINUX_X64: 3162760f40b6b5f706c60641e4ef5ee7322bc6c54f72fc26a7111b337aa18d9d
+          MISE_VERSION: v2026.12.14
+          MISE_SHA256_LINUX_X64: 84f22ab67d913ff12e98d6275c0a5aa4d11bcfa6cd2e55deda364982575c336a
         run: |
           sudo apt-get update
           sudo apt-get install -y just jq zsh tmux vim fd-find lua5.4 openssh-server

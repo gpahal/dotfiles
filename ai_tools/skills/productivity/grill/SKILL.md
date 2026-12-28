@@ -7,4 +7,4 @@ Interview on request or when a calling workflow needs linked decisions. Follow i
 
 1. Map unresolved choices and their dependencies. Check facts yourself before asking. Stay focused. Broad searches and delegation each need authorization.
 2. Group consequential choices with settled prerequisites. Use the question tool. Give each a self-contained question and 2–4 distinct options with effects, costs and commitments. Put the recommendation first and explain why. Allow free text. Split large groups to fit the tool. If unavailable and allowed, use numbered questions in chat.
-3. Wait for answers. Never infer assent from silence. Recompute dependencies, reuse decisions and ask only newly actionable questions. For standalone interviews finish with shared understanding confirmed and no unresolved branches.
+3. Wait for answers. Never infer assent from silence. Recompute dependencies, reuse decisions and ask only newly actionable questions. For standalone interviews finish with every fact checked, no unresolved branches and shared understanding confirmed.

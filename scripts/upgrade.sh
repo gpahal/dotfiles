@@ -1,7 +1,8 @@
 #!/bin/bash
 set -u
 
-# Update everything installed, or with ai-tools, only the AI tools.
+# Update everything installed, then list the repo's pins that are behind, or with ai-tools, update
+# only the AI tools, or with repo, only the pins.
 # No set -e: a failed stage mustn't stop the ones after it.
 
 # shellcheck source=../lib/common.sh
@@ -208,6 +209,10 @@ _readopt_renamed_cask() {
     return "$status"
 }
 
+# Lists the repo's outdated pins rather than moving them, since upgrade often runs from the main
+# checkout, and T3 Code stops pulling one with changes
+UPGRADE_REPO="$DOTFILES_DIR/scripts/upgrade-repo.sh"
+
 # Runs in a new bash so the step's set -e holds; a subshell tested with || would ignore it
 _step_fn() {
     # shellcheck disable=SC2016 # expanded by the inner bash
@@ -398,8 +403,10 @@ upgrade() {
 
     _upgrade_ai_tools_stages
 
-    # Last, so every old version upgraded above goes now
+    # After every stage above, so each old version goes now
     brew cleanup || _stage_failed "brew cleanup" "$?"
+
+    "$BASH" "$UPGRADE_REPO" --check || _stage_failed "repo pins" "$?"
 
     report_failed ${failed[@]+"${failed[@]}"}
 }
@@ -408,8 +415,9 @@ main() {
     case "${1:-}" in
         "") upgrade ;;
         ai-tools) upgrade_ai_tools ;;
+        repo) "$BASH" "$UPGRADE_REPO" "${@:2}" ;;
         *)
-            echo "Usage: bash scripts/upgrade.sh [ai-tools]" >&2
+            echo "Usage: bash scripts/upgrade.sh [ai-tools | repo [--check]]" >&2
             return 2
             ;;
     esac

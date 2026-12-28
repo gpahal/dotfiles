@@ -9,30 +9,30 @@ importers:
   .:
     dependencies:
       '@elgato-stream-deck/node':
-        specifier: ^7.8.0
-        version: 7.8.0(@julusian/jpeg-turbo@3.1.0)
+        specifier: ^7.9.0
+        version: 7.9.0(@julusian/jpeg-turbo@3.2.0)
       '@resvg/resvg-js':
         specifier: ^2.6.2
         version: 2.6.2
 
 packages:
 
-  '@elgato-stream-deck/core@7.8.0':
-    resolution: {integrity: sha512-4gAZ5rbyt1YL2zrqruUnCzkylFOV6T7kJRmqqG+JEsQFez3ydYB1W1kukHTVXoGNBE0WXTJD3etH7pZ0P+Y+vw==}
+  '@elgato-stream-deck/core@7.9.0':
+    resolution: {integrity: sha512-E6+ECGL5My4jFhLou2bwpj2WJD5sUebGsNEjy8ga7STS/Atrnj/pR9ydR/CohzUX2j6G/tIokhCYqfSDiYM2BQ==}
     engines: {node: '>=18.18'}
 
-  '@elgato-stream-deck/node-lib@7.8.0':
-    resolution: {integrity: sha512-F51ZLsHEypv6SVzTBISxzob2DJLCW3EZLTJcvoC7Ze9LzfBNTqUNAbeiKQ35qdsZvyMu0kIQtKmZfVdorDp4TQ==}
+  '@elgato-stream-deck/node-lib@7.9.0':
+    resolution: {integrity: sha512-gYWZ8UX12F38lJKtQBD8LxyK0eL5k2MTDZGOHRw3eTArR+sbkuGFJrtNqoQduGCi/uM8yloDH3jrPKnT7gJmbA==}
     engines: {node: '>=18.18'}
     peerDependencies:
       '@julusian/jpeg-turbo': ^1.1.2 || ^2.0.0 || ^3.0.0
 
-  '@elgato-stream-deck/node@7.8.0':
-    resolution: {integrity: sha512-qzkNoHxtr0LP+8hW5zBhM92JH5uBmbIQPILZd/kar8PNExtlK4UJE2zoVpOs1B+D27r5TUWueM8+TEiGXhespw==}
+  '@elgato-stream-deck/node@7.9.0':
+    resolution: {integrity: sha512-BeV2ER3p+CmV7D6NXy0cljm9KNMgwCtt1/2Ac1Cvagsz1oo20MQMvihI3pm6NT35WD8RzAKoOa+mY1ikCnew9A==}
     engines: {node: '>=18.18'}
 
-  '@julusian/jpeg-turbo@3.1.0':
-    resolution: {integrity: sha512-jaBbDcNIyyYXUKfWqSaIMB5f0M1nYUf7yy69mU/uL0kTu0uA5kKtW4zwGkFeFMRrPyu0fOyrr0Y57Qw2gCT+TA==}
+  '@julusian/jpeg-turbo@3.2.0':
+    resolution: {integrity: sha512-0/JPOkcPcE7Z660+VCAOcyfz+ChvHm3All+2JMu5lBA9Y1qgf/F6ce/jimVRK1A6FgY1Tg1SQPaZf3nSpv+EAw==}
     engines: {node: '>=22.18'}
 
   '@resvg/resvg-js-android-arm-eabi@2.6.2':
@@ -128,8 +128,8 @@ packages:
     resolution: {integrity: sha512-VijLXbi3UACN69I0JVXJsX4tjACjNoQDgv2gTF6sx2wWEi8tkSg2eX8p5gSIFi8z2+DL3oHmY6OyKce38SDolg==}
     engines: {node: ^18 || ^20 || >= 21}
 
-  node-hid@3.4.0:
-    resolution: {integrity: sha512-Br7EO3bJARAJBdtcsGzF/Vs5TjfbkaMdglqLQ+Rk9GOGgVqv5DxYUVH5znLerJU+OfBWw8sd552Ujcprz1bG9g==}
+  node-hid@3.5.0:
+    resolution: {integrity: sha512-LUSXYpCX+FTm5RiNRpMT5ZV76cewjbda2zx+KL9zZ15FRLXaxl+R/S7VJjucnQJk8fNhgkb0XjTzKD1jOfgjtw==}
     engines: {node: '>=10.16'}
     hasBin: true
 
@@ -150,34 +150,34 @@ packages:
     engines: {node: '>= 14.15.0'}
     hasBin: true
 
-  tslib@2.8.1:
-    resolution: {integrity: sha512-oJFu94HQb+KVduSUQL7wnpmqnfmLsOA/nAh6b6EH0wCEoK0/mPeXU6c3wKDV83MkOuHPRHtSXKKU99IBazS/2w==}
+  tslib@2.9.1:
+    resolution: {integrity: sha512-a4Ux9VKuIMHsOS7ENbEq6hK2ZGYIT27Rtl0E4eD9KqwxhKiQeMZE/9xb3IdYwWaSOyIBQLExhQgXDTYoiCxnWA==}
 
 snapshots:
 
-  '@elgato-stream-deck/core@7.8.0':
+  '@elgato-stream-deck/core@7.9.0':
     dependencies:
       eventemitter3: 5.0.4
-      tslib: 2.8.1
+      tslib: 2.9.1
 
-  '@elgato-stream-deck/node-lib@7.8.0(@julusian/jpeg-turbo@3.1.0)':
+  '@elgato-stream-deck/node-lib@7.9.0(@julusian/jpeg-turbo@3.2.0)':
     dependencies:
-      '@julusian/jpeg-turbo': 3.1.0
+      '@julusian/jpeg-turbo': 3.2.0
       jpeg-js: 0.4.4
-      tslib: 2.8.1
+      tslib: 2.9.1
 
-  '@elgato-stream-deck/node@7.8.0(@julusian/jpeg-turbo@3.1.0)':
+  '@elgato-stream-deck/node@7.9.0(@julusian/jpeg-turbo@3.2.0)':
     dependencies:
-      '@elgato-stream-deck/core': 7.8.0
-      '@elgato-stream-deck/node-lib': 7.8.0(@julusian/jpeg-turbo@3.1.0)
+      '@elgato-stream-deck/core': 7.9.0
+      '@elgato-stream-deck/node-lib': 7.9.0(@julusian/jpeg-turbo@3.2.0)
       eventemitter3: 5.0.4
-      node-hid: 3.4.0
+      node-hid: 3.5.0
       p-queue: 6.6.2
-      tslib: 2.8.1
+      tslib: 2.9.1
     transitivePeerDependencies:
       - '@julusian/jpeg-turbo'
 
-  '@julusian/jpeg-turbo@3.1.0':
+  '@julusian/jpeg-turbo@3.2.0':
     dependencies:
       node-addon-api: 8.9.2
       pkg-prebuilds: 1.1.0
@@ -241,7 +241,7 @@ snapshots:
 
   node-addon-api@8.9.2: {}
 
-  node-hid@3.4.0:
+  node-hid@3.5.0:
     dependencies:
       node-addon-api: 8.9.2
       pkg-prebuilds: 1.1.0
@@ -259,4 +259,4 @@ snapshots:
 
   pkg-prebuilds@1.1.0: {}
 
-  tslib@2.8.1: {}
+  tslib@2.9.1: {}

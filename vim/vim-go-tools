@@ -1,5 +1,5 @@
 # The Go tools :GoInstallBinaries installs at vim-go's pin in vimrc, as "<tool> <package>".
-# just bump-plugins rewrites it; the vim step installs them.
+# just upgrade-repo rewrites it; the vim step installs them.
 asmfmt github.com/klauspost/asmfmt/cmd/asmfmt@latest
 dlv github.com/go-delve/delve/cmd/dlv@latest
 errcheck github.com/kisielk/errcheck@latest

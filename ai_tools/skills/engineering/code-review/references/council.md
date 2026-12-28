@@ -32,6 +32,6 @@ Use lowercase family names. The CLI needs network for model access. Respect host
 
 ## Brief and verdict
 
-Ask for independent read-only review without delegation. Seek bugs and costly design mistakes given the intent. Include realistic regressions and why existing checks miss them. Return IDs, severity, locations, trigger, evidence, minimal fix, `VERDICT: APPROVE` or `VERDICT: CHANGES` and `SCORE: n/10`. Use the proof brief for proof.
+Ask for independent read-only review without delegation. Seek bugs and costly design mistakes given the intent. Request a permanent test only by naming the realistic regression it would catch and why existing checks miss it. Flag redundant tests. Keep the score for a narrow fix proven another way. Return IDs, severity, locations, trigger, evidence, minimal fix, `VERDICT: APPROVE` or `VERDICT: CHANGES` and `SCORE: n/10`. Use the proof brief for proof.
 
 Verify each claim. Attribute findings and explain dismissals. Ask the user through the question tool about conflicting recommendations. Report model, verdict and score per round, “no score” for absent scores. Consensus requires every blocking member's explicit approval of the same current fingerprint and no unresolved concern. Remove only owned temporary artifacts after verification.

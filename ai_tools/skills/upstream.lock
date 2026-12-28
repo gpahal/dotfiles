@@ -1,0 +1,6 @@
+# The last upstream commit whose changes the skills have, as "<repo> <path> <commit>". upgrade-repo
+# lists newer commits. Port them by hand, keeping our changes, then move the commit here.
+mattpocock/skills skills a4351dd7ce7ab86cc94a183efb05abaccbae2470
+cursor/plugins pstack aa9d1dfec8a1e0a24e6cd71fb4f85d8ce66e75cb
+t3dotgg/tstack skills b4260d887cf22bd26617cdf86847138577d46414
+openai/codex codex-rs/prompts/templates/review/rubric.md 81de4f251cfdaf32ecb85e2160ebfc11a562d44b

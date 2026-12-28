@@ -14,7 +14,7 @@ Limit total waiting to 2.5 hours and fixes to 10 pushes unless overridden. Use o
 
 ## Authorized repairs
 
-Read CI logs. Fix only regressions caused by this PR. Rerun infrastructure failures once. Verify review findings. Fix in-scope issues or respond with specific reasons and resolve threads. Track other issues separately. CodeRabbit is advisory. In T3 use `ci_logs`, `ci_rerun` and `pull_request_respond`. Post nothing unchanged.
+Read CI logs. Fix only regressions caused by this PR. Rerun infrastructure failures once. Verify review findings. Fix in-scope issues or respond with specific reasons and resolve threads. Prove each fix before pushing. If review fixes grow the PR meaningfully, stop and ask the user. Track other issues separately. CodeRabbit is advisory. In T3 use `ci_logs`, `ci_rerun` and `pull_request_respond`. Post nothing unchanged.
 
 Check the base independently. For conflicts or a behind branch, rebase when authorized, verify again and push only with a lease against the expected head. Preserve unexpected work. Ask before closing an obsolete PR.
 

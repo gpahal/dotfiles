@@ -68,9 +68,9 @@ test *tests:
 test-ubuntu:
     bash scripts/test-ubuntu.sh
 
-# Bump pinned vim and tmux plugins and vim-plug
-bump-plugins:
-    bash scripts/bump-plugins.sh
+# Update the versions this repo pins, and list upstream skill commits to port (check: list only)
+upgrade-repo mode="":
+    @case {{quote(mode)}} in "") bash scripts/upgrade-repo.sh ;; check) bash scripts/upgrade-repo.sh --check ;; *) echo "Usage: just upgrade-repo [check]" >&2; exit 2 ;; esac
 
 # Copy changed installed configs back into the repo (dry-run: list only)
 copy-back mode="":

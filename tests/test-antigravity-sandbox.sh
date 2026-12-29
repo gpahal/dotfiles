@@ -4,7 +4,8 @@
 # setup_agy_sandbox on Ubuntu, where AppArmor can stop agy's sandbox making user namespaces: no sudo
 # after a no, and after a yes a profile for the cask's binary alone, then a reload; nothing where
 # the restriction is off. The reviewer hook, which keeps a Gemini reviewer's commands in the
-# sandbox: what it lets through, and its entry in hooks.json beside yours.
+# sandbox: what it lets through, and its entry in hooks.json beside yours. T3 Code's permission
+# rules stay out of ~/.gemini's shared ones, which would make that reviewer's sandbox writable.
 
 # shellcheck source=lib.sh
 source "$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib.sh"
@@ -86,5 +87,29 @@ assert_eq '["dotfiles-reviewer","mine"] true ".*" "'"$AGY_REVIEWER_HOOK"'" "mine
     "$(jq -c 'keys, (.["dotfiles-reviewer"] | .enabled, .PreToolUse[0].matcher, .PreToolUse[0].hooks[0].command),
         .mine.PreToolUse[0].hooks[0].command' "$AGY_HOOKS" | paste -sd' ' -)" \
     "hooks.json's hooks"
+
+# T3 Code's profile gets no rules, and nothing is created, where a link joins it to ~/.gemini, even
+# before either has a config directory
+rm -rf "$ANTIGRAVITY_DIR"
+# Usage: check_linked <link> <target>
+check_linked() {
+    mkdir -p "$(dirname "$1")"
+    ln -s "$2" "$1"
+    assert_exit 1 configure_t3_agy
+    rm "$1"
+    assert_eq "" "$(find "$ANTIGRAVITY_DIR" "$T3_AGY_PROFILE" -type f 2>/dev/null)" "files after linking $1"
+    rm -rf "$ANTIGRAVITY_DIR" "$T3_AGY_PROFILE"
+}
+mkdir "$ANTIGRAVITY_DIR"
+check_linked "$T3_AGY_PROFILE" "$ANTIGRAVITY_DIR"
+check_linked "$T3_AGY_PROFILE/config" "$ANTIGRAVITY_DIR/config"
+check_linked "$T3_AGY_CONFIG" "$AGY_SHARED_CONFIG"
+mkdir -p "$T3_AGY_PROFILE"
+check_linked "$ANTIGRAVITY_DIR" "$T3_AGY_PROFILE"
+check_linked "$AGY_SHARED_CONFIG" "$T3_AGY_CONFIG"
+assert_exit 0 configure_t3_agy
+assert_eq true "$(jq '.userSettings.globalPermissionGrants.allow | index("command(*)") != null' "$T3_AGY_CONFIG")" \
+    "the rules without a link"
+assert_exit 1 test -e "$AGY_SHARED_CONFIG"
 
 test_done

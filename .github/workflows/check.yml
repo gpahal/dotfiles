@@ -126,8 +126,8 @@ jobs:
       # Runs parse too, which on Linux checks only the zsh files
       - run: just check
 
-  # macOS runs in one job: GitHub often has no runner for a second, which fails the check. It also
-  # checks the scripts parse under bash 3.2.
+  # macOS runs in one job, since GitHub is often short of macOS runners, and a job that gets none fails
+  # the check. It also checks the scripts parse under bash 3.2.
   test:
     needs: gate
     if: github.event_name != 'schedule' && needs.gate.outputs.tested != 'true'

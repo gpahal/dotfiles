@@ -7,8 +7,6 @@ set -uo pipefail
 # tests in whole seconds.
 # - "# os: macos" or "# os: ubuntu" in the first 20 lines: left out of a full run on the other
 #   OS, and skipped there when named.
-# - TEST_SHARD=<k>/<n> (CI): a full run runs only every nth test of its list, starting at the kth.
-#   Named tests ignore it.
 # - Exit 77 skips; TEST_FAIL_ON_SKIP=1 (CI) makes a skip fail.
 # - A test over $TEST_TIMEOUT seconds (default 120) is killed and fails. Without timeout(1), as on
 #   macOS, what the test started isn't killed with it.
@@ -88,21 +86,11 @@ Skipped, and TEST_FAIL_ON_SKIP=1 fails a skip" || verdict=SKIP ;;
 
 tests=()
 if [ $# -eq 0 ]; then
-    shard="${TEST_SHARD:-1/1}"
-    shard_k="${shard%%/*}" shard_n="${shard#*/}"
-    case "$shard_k" in '' | *[!0-9]* | 0*) shard_k=0 ;; esac
-    case "$shard_n" in '' | *[!0-9]* | 0*) shard_n=0 ;; esac
-    if [ "$shard" != "$shard_k/$shard_n" ] || [ "$shard_k" -eq 0 ] || [ "$shard_k" -gt "$shard_n" ]; then
-        echo "TEST_SHARD must be <k>/<n>, with 1 <= k <= n, not '$shard'" >&2
-        exit 1
-    fi
-    i=0
     for t in test-*.sh; do
         if other_os "$t" > /dev/null; then
             left_out=$((left_out + 1))
         else
-            [ $((i % shard_n + 1)) -ne "$shard_k" ] || tests+=("$t")
-            i=$((i + 1))
+            tests+=("$t")
         fi
     done
 else

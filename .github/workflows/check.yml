@@ -126,7 +126,8 @@ jobs:
       # Runs parse too, which on Linux checks only the zsh files
       - run: just check
 
-  # macOS splits its tests across two jobs, and one of them checks the scripts parse under bash 3.2.
+  # macOS runs in one job: GitHub often has no runner for a second, which fails the check. It also
+  # checks the scripts parse under bash 3.2.
   test:
     needs: gate
     if: github.event_name != 'schedule' && needs.gate.outputs.tested != 'true'
@@ -134,10 +135,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { os: ubuntu-26.04, shard: 1/1 }
-          - { os: xcode-27, shard: 1/2, parse: true }
-          - { os: xcode-27, shard: 2/2 }
+        os: [ubuntu-26.04, xcode-27]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -179,13 +177,12 @@ jobs:
 
       - *check-not-root
 
-      - if: matrix.parse
+      - if: runner.os == 'macOS'
         run: just parse
 
       - run: just test
         env:
           TEST_FAIL_ON_SKIP: 1
-          TEST_SHARD: ${{ matrix.shard }}
 
   # The one required check: lint and test pass, or the gate or a schedule run skipped them.
   check:

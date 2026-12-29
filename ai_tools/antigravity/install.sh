@@ -7,7 +7,8 @@ set -euo pipefail
 # running the manager skill of its role after compaction.
 # The app is macOS only. T3 Code runs agy in a profile of its own, linking ~/.gemini's AGENTS.md,
 # GEMINI.md, and config/skills (populated by the skills step) into it, and signs in there apart from
-# the CLI; the t3-code step turns its Antigravity provider on.
+# the CLI; the t3-code step turns its Antigravity provider on. Both get permission rules, so agents
+# run without asking.
 # Installs casks, and on Ubuntu adds an AppArmor profile so agy's terminal sandbox can make user
 # namespaces, whatever HOME is; test in a macOS VM and an Ubuntu VM.
 
@@ -42,6 +43,15 @@ AGY_ROLE_CHECK="$(cat "$DOTFILES_DIR/ai_tools/antigravity/GEMINI.md")"
 # but agy never runs them. run-reviewer.sh looks for the hook at these paths.
 AGY_HOOKS="$ANTIGRAVITY_DIR/config/hooks.json"
 AGY_REVIEWER_HOOK="$ANTIGRAVITY_DIR/antigravity-cli/hooks/reviewer-hook.sh"
+# agy's permission rules for every Antigravity product. The step adds none: they'd reach the
+# council's Gemini reviewer, whose sandbox would let commands write to the home folder even with
+# write_file(*) denied. The rules in the CLI's own settings.json don't, since the reviewer's
+# --settings replaces their allow list.
+AGY_SHARED_CONFIG="$ANTIGRAVITY_DIR/config/config.json"
+# The same file for T3 Code's agy, in the profile T3 Code names by the SHA-256 of its provider's
+# id, antigravity. T3 Code rewrites the profile's settings.json on every start, but not this file.
+T3_AGY_PROFILE="$HOME/.t3/userdata/providers/antigravity/ac0a3dfd6dddb20962cecff6ee5fe65e19d3923be20e52c5ab52ff877f7e4c32"
+T3_AGY_CONFIG="$T3_AGY_PROFILE/config/config.json"
 # The usage shown around the prompt, as Claude Code's status line shows it
 AGY_USAGE_INDICATORS='["context", "quota", "reset"]'
 # The model, by the label `agy models` shows, which also names its effort. Yours is kept.
@@ -49,7 +59,7 @@ AGY_MODEL="Gemini Neon (High)"
 AGY_MODEL_NAME="agy's model (model)"
 AGY_REPLACE_MODEL=false
 # The keys the step sets, which --status looks for in agy
-AGY_SETTINGS_KEYS=(model notifications showFeedbackSurvey usageIndicators trustedWorkspaces)
+AGY_SETTINGS_KEYS=(model notifications showFeedbackSurvey usageIndicators trustedWorkspaces permissions userSettings globalPermissionGrants)
 
 # Ubuntu stops unconfined programs making user namespaces, which agy's sandbox needs. The profile
 # lets the cask's binary alone make them, as Ubuntu's own profiles do for Chrome. It matches every
@@ -85,18 +95,89 @@ agy_apparmor_profile() {
         "}"
 }
 
+# The directories agents write in without asking, resolved, as agy matches them: the home folder and
+# each temp directory this OS has. macOS's per-user one is asked for by name, since TMPDIR may point
+# elsewhere. A write rule covers reads.
+agy_write_dirs() {
+    local dir mac_tmp=""
+    # getconf can print "undefined" and succeed
+    if is_macos && { ! mac_tmp="$(getconf DARWIN_USER_TEMP_DIR)" || [[ "$mac_tmp" != /* ]] || [ ! -d "$mac_tmp" ]; }; then
+        echo "  Couldn't find macOS's temp directory for your user with getconf." >&2
+        return 1
+    fi
+    (cd -P -- "$HOME" && pwd) || return 1
+    for dir in /tmp /var/tmp /dev/shm ${mac_tmp:+"$mac_tmp"}; do
+        [ ! -d "$dir" ] || (cd -P -- "$dir" && pwd) || return 1
+    done
+}
+
+# agy_rules_filter <jq path>: the jq filter adding the permission rules at the path.
+# In auto mode agy asks before it overwrites files outside the workspace and runs commands it finds
+# risky, which stalls a T3 Code child agent, and T3 Code refuses a child a wider mode than its
+# parent's. So allow writes in agy_write_dirs, and every command. An ask rule wins over an
+# allow rule, but matches a command by its first words, so it's a guard against slips, not a
+# boundary. Lists keep your entries.
+agy_rules_filter() {
+    local dirs allow ask
+    dirs="$(agy_write_dirs)" || return 1
+    allow="$(jq -Rnc '[inputs | "write_file(\(.))"] + ["command(*)"]' <<< "$dirs")" || return 1
+    ask="$(jq -nc --arg home "${dirs%%$'\n'*}" '["write_file(\($home)/.ssh)", "command(sudo)",
+        "command(regex:git push (--force.*|-f))", "command(regex:git -C .* push (--force.*|-f))"]')" || return 1
+    # shellcheck disable=SC2016 # jq variables, not shell ones
+    printf '%s\n' 'def add_rules($new): (. // []) as $have | $have + ($new - $have);
+    '"$1"'.allow |= add_rules('"$allow"') | '"$1"'.ask |= add_rules('"$ask"')'
+}
+
 # Keys agy doesn't read from settings.json, such as its default execution mode, are left out: it
 # drops a value equal to the default, so setting one would never settle. Lists keep your entries.
 agy_settings_filter() {
-    local dirs
+    local dirs rules
     dirs="$(dev_trust_dirs | jq -R . | jq -sc .)"
+    rules="$(agy_rules_filter .permissions)" || return 1
     # shellcheck disable=SC2016 # jq variables, not shell ones
     printf '%s\n' 'def add_all($new): (. // []) as $have | $have + ($new - $have);
     (if (.model // "") == "" or '"$AGY_REPLACE_MODEL"' then .model = "'"$AGY_MODEL"'" else . end)
     | .notifications = true
     | .showFeedbackSurvey = false
     | .usageIndicators |= add_all('"$AGY_USAGE_INDICATORS"')
-    | .trustedWorkspaces |= add_all('"$dirs"')'
+    | .trustedWorkspaces |= add_all('"$dirs"')
+    | '"$rules"
+}
+
+t3_agy_rules_filter() {
+    agy_rules_filter .userSettings.globalPermissionGrants
+}
+
+# Succeeds when links could make T3 Code's file ~/.gemini's, so rules added to it would reach the
+# council's reviewer: any link in the profile, where T3 Code makes none at these paths, or one from
+# ~/.gemini into it. -ef needs both paths to exist, so a dangling link in ~/.gemini counts too.
+t3_agy_linked() {
+    local path
+    for path in "$T3_AGY_PROFILE" "$T3_AGY_PROFILE/config" "$T3_AGY_CONFIG"; do
+        [ ! -L "$path" ] || return 0
+    done
+    for path in "$ANTIGRAVITY_DIR" "$ANTIGRAVITY_DIR/config" "$AGY_SHARED_CONFIG"; do
+        [ ! -L "$path" ] || [ -e "$path" ] || return 0
+    done
+    [ "$T3_AGY_PROFILE" -ef "$ANTIGRAVITY_DIR" ] ||
+        [ "$T3_AGY_PROFILE/config" -ef "$ANTIGRAVITY_DIR/config" ] ||
+        [ "$T3_AGY_CONFIG" -ef "$AGY_SHARED_CONFIG" ]
+}
+
+configure_t3_agy() {
+    local shown filter
+    shown="$(shown_path "$T3_AGY_CONFIG")"
+    if t3_agy_linked; then
+        echo "  $shown or $(shown_path "$AGY_SHARED_CONFIG") is reached through a link, so T3 Code's permission rules could let the council's Gemini reviewer write to your home folder. Remove the link, then re-run." >&2
+        return 1
+    fi
+    filter="$(t3_agy_rules_filter)" || return 1
+    if json_applied "$T3_AGY_CONFIG" "$filter"; then
+        echo "  T3 Code's permission rules are already in $shown"
+        return 0
+    fi
+    json_merge "$T3_AGY_CONFIG" "$filter" || return 1
+    echo "  Added T3 Code's permission rules to $shown"
 }
 
 # The model in settings.json, empty when unset
@@ -105,18 +186,19 @@ agy_model() {
 }
 
 configure_agy() {
-    local shown
+    local shown filter
     shown="$(shown_path "$AGY_SETTINGS")"
     AGY_REPLACE_MODEL=false
     if replace_custom_value "$AGY_MODEL_NAME" "$(agy_model)" "$AGY_MODEL"; then
         AGY_REPLACE_MODEL=true
     fi
-    if json_applied "$AGY_SETTINGS" "$(agy_settings_filter)"; then
-        echo "  The model, notification, survey, usage, and trusted folder settings are already set in $shown"
+    filter="$(agy_settings_filter)" || return 1
+    if json_applied "$AGY_SETTINGS" "$filter"; then
+        echo "  The model, notification, survey, usage, trusted folder, and permission settings are already set in $shown"
         return 0
     fi
-    json_merge "$AGY_SETTINGS" "$(agy_settings_filter)" || return 1
-    echo "  Set the model, notification, survey, usage, and trusted folder settings in $shown"
+    json_merge "$AGY_SETTINGS" "$filter" || return 1
+    echo "  Set the model, notification, survey, usage, trusted folder, and permission settings in $shown"
 }
 
 user_instructions_files() {
@@ -244,6 +326,7 @@ setup_agy_sandbox() {
 }
 
 status() {
+    local filter
     if status_require_cmd brew agy; then
         status_cask antigravity-cli "$(agy_cask_path)"
         if is_macos; then
@@ -255,12 +338,26 @@ status() {
     agy_status_signed_in
     if tool_home_guard --status "Antigravity settings and instructions" Antigravity GEMINI_HOME "$ANTIGRAVITY_DIR"; then
         if status_require_cmd jq "Settings in $(shown_path "$AGY_SETTINGS")"; then
-            status_check "Settings in $(shown_path "$AGY_SETTINGS")" json_applied "$AGY_SETTINGS" "$(agy_settings_filter)"
+            if filter="$(agy_settings_filter 2>/dev/null)"; then
+                status_check "Settings in $(shown_path "$AGY_SETTINGS")" json_applied "$AGY_SETTINGS" "$filter"
+            else
+                status_item unknown "Settings in $(shown_path "$AGY_SETTINGS"): couldn't find the temp directories"
+            fi
             status_custom_value "$AGY_MODEL_NAME" "$(agy_model)" "$AGY_MODEL"
             # agy is one Go binary, so the keys it reads are in it as text
             ! agy_installed ||
                 status_app_keys "agy knows every settings key the step sets" "$(agy_binary)" \
                     "${AGY_SETTINGS_KEYS[@]}"
+        fi
+        if status_require_cmd jq "T3 Code's permission rules in $(shown_path "$T3_AGY_CONFIG")"; then
+            if t3_agy_linked; then
+                status_item missing "T3 Code's permission rules: $(shown_path "$T3_AGY_CONFIG") or $(shown_path "$AGY_SHARED_CONFIG") is reached through a link; remove it"
+            elif filter="$(t3_agy_rules_filter 2>/dev/null)"; then
+                status_check "T3 Code's permission rules in $(shown_path "$T3_AGY_CONFIG")" \
+                    json_applied "$T3_AGY_CONFIG" "$filter"
+            else
+                status_item unknown "T3 Code's permission rules in $(shown_path "$T3_AGY_CONFIG"): couldn't find the temp directories"
+            fi
         fi
         user_instructions_files status_file
         status_check "Manager role check in $(shown_path "$AGY_ONLY_INSTRUCTIONS")" \
@@ -292,6 +389,7 @@ apply() {
         install_cask antigravity /Applications/Antigravity.app || result=1
     fi
     configure_agy || result=1
+    configure_t3_agy || result=1
     echo "  User-level instructions:"
     user_instructions_files copy_file || result=1
     add_role_check || result=1

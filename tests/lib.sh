@@ -7,7 +7,7 @@
 # runs', save the log between them.
 # Change a loaded function only with replace_fn, wrap_fn, as_os macos|ubuntu, or answer
 # yes|no|stdin.
-# tests/run.sh covers skips, timeouts, the os mark, timing, and sharding.
+# tests/run.sh covers skips, timeouts, the os mark, and timing.
 # Reuse before writing your own: stub_at, stub_sudo_exec, stub_sudo_cacheable, stub_uname,
 # stub_dpkg_arch, stub_apt_packages, stub_apt_config, stub_gpg_fpr, stub_http_status, stub_fetch,
 # stub_gsettings, stub_systemctl_units, stub_go, sandbox_paths, fake_step, pam_sandbox, user_shortcut, git_commit, in_terminal, jq_edit, diag,

@@ -254,7 +254,7 @@ class T3:
     def answers(self, thread):
         """What was answered in the thread, as (question, answer), oldest first."""
         found = []
-        for item in sorted((self.thread(thread, "activity", 100, 20000) or {"items": []})["items"], key=lambda item: moment(item["updatedAt"])):
+        for item in sorted((self.thread(thread, "activity", 100, 20000) or {"items": []})["items"], key=lambda item: item["updatedAt"]):
             if item["type"] != "user_input_request" or item["status"] != "completed":
                 continue
             try:

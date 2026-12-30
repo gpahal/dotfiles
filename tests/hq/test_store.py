@@ -13,7 +13,8 @@ class Backups(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.path = pathlib.Path(folder.name) / "hq/hq.db"
+        self.folder = pathlib.Path(folder.name)
+        self.path = self.folder / "hq/hq.db"
         self.at = 1_800_000_000
         self.store = self.open()
         self.addCleanup(lambda: self.store.close())
@@ -53,14 +54,16 @@ class Backups(unittest.TestCase):
         self.assertEqual(replaced.execute("SELECT count(*) FROM events").fetchone(), (2,))
 
     def test_a_restore_without_the_lost_database_leaves_a_gap(self):
-        self.store.event("note", "one", self.project)
-        backup = self.store.back_up()
-        later = self.store.event("note", "two", self.project)
         self.store.close()
+        empty = self.folder / "empty/hq.db"
+        fresh = storage.Store(empty, clock=lambda: self.at)
+        backup = fresh.back_up()
+        fresh.close()
+        # What was lost had given numbers that this backup knows nothing of
         self.path.unlink()
         storage.restore(self.path, backup)
         self.store = self.open()
-        self.assertGreater(self.store.event("note", "three", self.project), later)
+        self.assertGreater(self.store.add("projects", name="robot", repo="x"), 1000)
 
     def test_restoring_something_else_changes_nothing(self):
         self.store.close()

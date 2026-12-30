@@ -213,10 +213,10 @@ class Repo:
         return self.push(commit, branch, f"--force-with-lease=refs/heads/{branch}:{there}")
 
     def drop_ticket_branch(self, branch, ours):
-        """Deletes a pull request's branch, unless someone else pushed to it."""
+        """Deletes a pull request's branch, unless someone else pushed to it. False when the host won't."""
         there = self.git("ls-remote", "origin", f"refs/heads/{branch}").partition("\t")[0]
-        if there in ours:
-            self.git("push", f"--force-with-lease=refs/heads/{branch}:{there}", "origin", f":refs/heads/{branch}", check=False)
+        return there not in ours or self.git("push", f"--force-with-lease=refs/heads/{branch}:{there}", "origin",
+                                             f":refs/heads/{branch}", check=False).returncode == 0
 
     def forget(self, jobs):
         for job in jobs:

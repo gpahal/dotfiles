@@ -219,9 +219,13 @@ class Tools:
         if still:
             raise Refused("These are still open: " + "; ".join(f"task {task['id']} {task['title']}" for task in still) +
                           ". Ask the owner whether to finish or cancel them. If they are to be finished, turn off once they are.")
-        self.store.change("managers", found["id"], thread_id=None)
+        acts = self.engine.acts(found)
+        with self.store.write():
+            self.store.change("managers", found["id"], thread_id=None)
+            self.store.run("UPDATE events SET ended_at = ? WHERE kind = 'act' AND ended_at IS NULL AND manager_id = ?", self.store.now(), found["id"])
         self.leave(found)
-        return "It is off. You are no longer a manager. Close the panel."
+        return ("It is off. You are no longer a manager. Close the panel." +
+                (" Tell the owner these last things, since no manager deals with them now:\n" + "\n".join(f"- {act['text']}" for act in acts) if acts else ""))
 
     @tool("Delete this manager with everything of its own, for /manager delete. The first call gives the question for the owner.", manager=MANAGER)
     def delete_manager(self, manager):
@@ -234,8 +238,8 @@ class Tools:
             ("rules", "events", "ended_at IS NULL AND kind = 'rule' AND manager_id = ?"))}
         question = f"Delete the {found['name']} manager of {project['name']} (number {found['id']}) for good?"
         if not self.answered(found, question):
-            mine = [f"#{ticket['id']}" for ticket in self.engine.merged_since(project, "full tests") if ticket["manager_id"] == found["id"]]
-            unchecked = f" The full tests and the audit haven't covered {', '.join(mine)} yet, and don't start for them any more." if mine else ""
+            mine = [f"#{ticket['id']}" for ticket in self.engine.unchecked(project) if ticket["manager_id"] == found["id"]]
+            unchecked = f" The full tests or the audit haven't covered {', '.join(mine)} yet, and don't start for them any more." if mine else ""
             listed = ", ".join(f"{number} {what}" for what, number in counts.items())
             return (self.ask(question) + f"\n\nTell them first what goes: {listed}, with its notes, pictures, and all code that isn't merged. "
                     f"Merged code and rules for the whole project stay.{unchecked} The nightly backups hold the rest for up to two days.")
@@ -267,6 +271,11 @@ class Tools:
             if begun:
                 raise Refused("Work that began under the old settings has to be merged or cancelled first: " +
                               ", ".join(f"#{ticket['id']}" for ticket in begun) + ".")
+            old = self.engine.settings(self.project(found))
+            left = self.engine.unchecked(project) if old and old["branch"] != branch else []
+            if left:
+                raise Refused(f"The full tests and the audit haven't covered what was merged to {old['branch']} yet: "
+                              f"{', '.join(f'#{ticket['id']}' for ticket in left)}. They start at most 2 hours after a merge. Call this again after them.")
             # Names the settings it replaces, so an old yes never counts again
             last = self.store.one("SELECT * FROM events WHERE project_id = ? AND kind = 'history' AND text LIKE 'Settings agreed:%' ORDER BY id DESC",
                                   project["id"])
@@ -315,6 +324,9 @@ class Tools:
             raise Refused("kind is 'rule' or 'note'.")
         if kind == "rule":
             self.owner_said(found, text)
+            # Behind the quote, where they can't turn its meaning around
+            added = [part.strip() for part in re.findall(r"\[([^\]]*)\]", text) if part.strip()]
+            text = " ".join(re.sub(r"\[[^\]]*\]", " ", text).split()) + (f" [The manager adds: {'; '.join(added)}]" if added else "")
         number = self.store.event(kind, text, found["project_id"], None if everyone else found["id"])
         return f"Saved as {kind} {number}." + (f" Tell the owner: \"Saved as a rule: {text}\"" if kind == "rule" else "")
 
@@ -507,9 +519,9 @@ class Tools:
             tickets = [row["id"] for row in self.store.all("SELECT id FROM tickets WHERE task_id = ?", task)]
         rows = [self.ticket(found, number) for number in tickets]
         merged = [f"#{row['id']} {row['title']}" for row in rows if row["state"] == "done" and row["reviewers"]]
-        self.engine.cancel(self.project(found), found, [row for row in rows if row["state"] in ("open", "stopped")], why)
-        if task is not None:
-            with self.store.write():
+        with self.store.write():
+            self.engine.cancel(self.project(found), found, [row for row in rows if row["state"] in ("open", "stopped")], why)
+            if task is not None:
                 self.close_task(task, "cancelled")
                 self.store.event("history", f"Task {task} cancelled: {why}", found["project_id"], found["id"], task)
         return "Cancelled. Agents still at work on it stop within seconds." + (f" Already merged, and it stays: {', '.join(merged)}." if merged else "")

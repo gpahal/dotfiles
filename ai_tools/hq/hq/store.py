@@ -84,7 +84,7 @@ def _skip_used_numbers(copy, replaced):
         old.close()
     except sqlite3.Error:
         newest = {}
-    if any(newest.get(table, 0) < number for table, number in used.items()):
+    if not newest or any(newest.get(table, 0) < number for table, number in used.items()):
         # Gone, damaged or begun anew, so it can't say. This is more than the days since a backup bring
         newest = {table: used.get(table, 0) + 10000 for table in tables}
     for table in tables:

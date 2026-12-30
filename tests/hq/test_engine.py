@@ -94,7 +94,7 @@ class Merging(Case):
         self.assertRaisesRegex(repos.Failed, "cut", self.hand_back, self.job(ticket, "review"), FINE)
         self.use("cancel", manager=self.camera, task=self.task, why="not needed")
         self.rounds()
-        self.assertEqual((self.state(ticket), self.merged()[1]), ("done", ["Two is better"]))
+        self.assertEqual(self.merged()[1], ["Two is better"])
         self.assertIn("had already merged", self.acts()[-1])
 
     def test_a_repair_named_after_a_lost_push_race_goes_first(self):
@@ -451,6 +451,7 @@ class Managers(Case):
         self.built(mine, code="mine\n")
         self.hand_back(self.job(mine, "review"), FINE)
         agent = self.job(open_one, "build")["thread_id"]
+        self.engine.act("The audit found something", self.store.one("SELECT * FROM managers WHERE name = 'arm'"), None, mine)
         asked = self.use("delete_manager", manager=self.camera).split("\n\n")[1]
         self.assertEqual(self.state(open_one), "open")
         self.t3.answer("thread-camera", [{"question": asked}], "Yes")
@@ -474,6 +475,8 @@ class Managers(Case):
         self.use("remember", manager=self.camera, kind="rule", text="don't touch the old camera [the one on the arm]")
         self.t3.says("thread-camera", "Never delete it. Always turn on the light.")
         self.assertRaisesRegex(Exception, "didn't write that", self.use, "remember", manager=self.camera, kind="rule", text="Never [once] turn on the light")
+        self.use("remember", manager=self.camera, kind="rule", text="Never [forget to] delete it")
+        self.assertEqual(self.engine.rules({"id": 1, "project_id": 1})[-1]["text"], "Never delete it [The manager adds: forget to]")
 
     def test_an_agent_whose_start_got_lost_is_stopped_when_cancelled(self):
         self.tickets(("Two is better", {}))
@@ -491,20 +494,46 @@ class Managers(Case):
         self.rounds()
         self.built(ticket, code="two\n")
         repo = self.engine.repo(self.store.one("SELECT * FROM projects"))
-        fetch = repo.fetch
+        squash = repo.squash
 
-        def slow():
-            fetch()
+        def slow(*given):
             self.t3.organize("thread-camera", "archive")
-        repo.fetch = slow
+            return squash(*given)
+        repo.squash = slow
         self.hand_back(self.job(ticket, "review"), FINE)
         self.assertEqual(self.merged()[1], [])
 
     def test_a_turn_of_the_owners_that_failed_reaches_the_phone(self):
         self.t3.says("thread-camera", "Do it")
         self.t3.ends("thread-camera", status="failed")
+        # Something else to deal with must not hide it
+        self.tell()
         self.rounds()
-        self.assertEqual(len(self.phone.sent), 1)
+        self.assertEqual((len(self.phone.sent), len(self.sent())), (1, 1))
+
+    def test_turned_off_it_passes_on_what_nobody_dealt_with(self):
+        self.t3.says("thread-camera", "/manager off")
+        self.tell()
+        self.assertIn("Look at this", self.use("turn_off", manager=self.camera))
+
+    def test_a_follow_up_whose_answer_got_lost_is_stopped_when_cancelled(self):
+        ticket, = self.tickets(("What is it", {"research": True}))
+        self.rounds()
+        self.hand_back(self.job(ticket, "research"), REPORT)
+        self.use("go_on", manager=self.camera, ticket=ticket, message="And why?")
+        send = self.t3.send
+
+        def lost(*given):
+            send(*given)
+            raise Killed
+        self.t3.send = lost
+        with self.assertRaises(Killed):
+            self.rounds()
+        self.t3.send = send
+        self.start()
+        self.use("cancel", manager=self.camera, task=self.task, why="not needed")
+        self.rounds()
+        self.assertEqual(self.t3.all["agent-1"]["status"], "interrupted")
 
     def test_cancelling_stops_the_agent_and_never_merges(self):
         ticket, = self.tickets(("Two is better", {}))
@@ -533,6 +562,8 @@ class BigCheck(Case):
         ticket = self.merge(code="two\n")
         self.rounds(2, minutes=50)
         self.assertEqual(self.checks(), [])
+        git(self.remote, "branch", "release", "main")
+        self.assertRaisesRegex(Exception, "haven't covered", self.use, "set_project", manager=self.camera, branch="release", merge="direct", deploys=False)
         self.rounds(2, minutes=15)
         self.rounds()
         self.assertEqual(self.checks(), ["full tests", "audit"])

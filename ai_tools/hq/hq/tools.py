@@ -155,6 +155,8 @@ class Tools:
                           f"and to type /manager {name} again.")
         try:
             title, url = repos.owner_repo(folder)
+        except repos.Refused as error:
+            raise Refused(f"This repo can't be used as it is: {error}") from None
         except (repos.Failed, OSError):
             raise Refused(f"{folder} isn't in a Git repo.") from None
         if not url:

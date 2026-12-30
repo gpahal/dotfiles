@@ -21,7 +21,7 @@ class Failed(Exception):
 
 
 class Refused(Failed):
-    """Git or the host said no to this very change, so trying again won't help."""
+    """Git, the host or hq said no for good, so trying again won't help."""
 
 
 def git(*words, folder, check=True, seconds=SECONDS, hooks=False):
@@ -45,14 +45,22 @@ def git(*words, folder, check=True, seconds=SECONDS, hooks=False):
 
 
 def owner_repo(folder):
-    """The main checkout a folder belongs to, as (name, where hq fetches from)."""
+    """The main checkout a folder belongs to, as (name, where hq fetches from and pushes to)."""
     common = pathlib.Path(git("rev-parse", "--path-format=absolute", "--git-common-dir", folder=folder))
     main = common.parent if common.name == ".git" else common
-    # As written, since get-url can put a password from the owner's Git settings in it
-    remote = git("config", "--get", "remote.origin.url", folder=folder, check=False).stdout.strip()
-    if remote and "://" not in remote and ":" not in remote.partition("/")[0]:
-        remote = str((main / remote).resolve())
-    return main.name.removesuffix(".git"), remote
+
+    def full(url):
+        return str((main / url).resolve()) if url and "://" not in url and ":" not in url.partition("/")[0] else url
+    # As written, since the owner's Git settings can put a password in what Git makes of it
+    written = git("config", "--get-all", "remote.origin.url", folder=folder, check=False).stdout.splitlines()
+    if len(written) > 1:
+        raise Refused("origin has more than one address in this repo, and hq can't tell which one is meant. Leave one: git remote set-url origin <address>")
+    url = full(written[0]) if written else ""
+    # Settings of this checkout alone don't reach hq's own copy
+    if url and full(git("ls-remote", "--get-url", "origin", folder=folder)) != git("ls-remote", "--get-url", url, folder="/"):
+        raise Refused("this checkout's own Git settings (url.<address>.insteadOf) send origin to another address, which hq's copy of the repo "
+                      "wouldn't see. Set origin to that address: git remote set-url origin <address>")
+    return main.name.removesuffix(".git"), url
 
 
 class Repo:
@@ -181,13 +189,16 @@ class Repo:
         self.git("checkout", "--detach", "--force", f"refs/remotes/origin/{branch}", folder=folder)
         # Worked out from the two commits alone, so no hook or leftover file can add to what was reviewed
         done = self.git("merge-tree", "--write-tree", "--name-only", "--no-messages", "HEAD", commit, folder=folder, check=False)
-        # A merge driver of the project's can write lines of its own before these
+        # The tree, and then the files that conflict. A merge driver of the project's can write lines of its own before them
         lines = done.stdout.split("\n")
-        start = next((at for at, line in enumerate(lines) if re.fullmatch("[0-9a-f]{40}|[0-9a-f]{64}", line)), None)
+        start = max((at for at, line in enumerate(lines) if re.fullmatch("[0-9a-f]{40}|[0-9a-f]{64}", line)), default=None)
         if start is None or done.returncode not in (0, 1):
             raise Refused((done.stderr or done.stdout).strip()[-1500:])
         if done.returncode:
-            return None, [line for line in lines[start + 1:] if line]
+            files = [line for line in lines[start + 1:] if line]
+            if not files:
+                raise Refused(f"Git can't tell where this ticket's changes belong, since folders were moved on {branch}")
+            return None, files
         tree = lines[start]
         if tree == self.git("rev-parse", "HEAD^{tree}", folder=folder):
             return None, []

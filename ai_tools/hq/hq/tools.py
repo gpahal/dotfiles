@@ -332,11 +332,16 @@ class Tools:
         if still:
             raise Refused("These tickets are still open: " + ", ".join(f"#{ticket['id']}" for ticket in still) + ". Cancel the ones not needed.")
         with self.store.write():
-            self.store.change("tasks", task, state="done")
+            self.close_task(task, "done")
             self.store.event("history", f"Done: {row['title']}", found["project_id"], found["id"], task)
         # So this turn reaches the owner's phone, even if hq began it
         self.t3.organize(found["thread_id"], "unsnooze")
         return "Done. Tell the owner what changed, how it was checked and what is still open." + self.pictures(task)
+
+    def close_task(self, task, state):
+        self.store.change("tasks", task, state=state)
+        # The manager has dealt with these, so they don't wake it again
+        self.store.run("UPDATE events SET ended_at = ? WHERE kind = 'act' AND ended_at IS NULL AND task_id = ?", self.store.now(), task)
 
     def pictures(self, task):
         kept = [picture for job in self.store.all("SELECT result FROM jobs JOIN tickets ON tickets.id = ticket_id WHERE task_id = ? AND kind = 'review' "
@@ -497,7 +502,7 @@ class Tools:
         self.engine.cancel(self.project(found), found, [row for row in rows if row["state"] in ("open", "stopped")], why)
         if task is not None:
             with self.store.write():
-                self.store.change("tasks", task, state="cancelled")
+                self.close_task(task, "cancelled")
                 self.store.event("history", f"Task {task} cancelled: {why}", found["project_id"], found["id"], task)
         return "Cancelled." + (f" Already merged, and it stays: {', '.join(merged)}." if merged else "")
 

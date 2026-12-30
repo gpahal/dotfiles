@@ -353,6 +353,17 @@ class Managers(Case):
         self.rounds()
         self.assertEqual(len(self.sent()), 2)
 
+    def test_a_finished_task_does_not_wake_it_again(self):
+        self.t3.says("thread-camera", "Do it")
+        ticket, = self.tickets(("Two is better", {}))
+        self.rounds()
+        self.built(ticket, code="two\n")
+        self.hand_back(self.job(ticket, "review"), FINE)
+        self.use("finish_task", manager=self.camera, task=self.task)
+        self.t3.ends("thread-camera")
+        self.rounds()
+        self.assertEqual(self.sent(), [])
+
     def test_what_the_owners_own_message_already_brought_is_not_sent_again(self):
         self.t3.says("thread-camera", "Hello")
         manager = self.tell()

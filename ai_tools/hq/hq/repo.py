@@ -9,6 +9,7 @@ import pathlib
 import re
 import shutil
 import subprocess
+import tempfile
 
 # A clone can be long. Anything else that takes this long hangs.
 CLONE_SECONDS = 1800
@@ -48,18 +49,24 @@ def owner_repo(folder):
     """The main checkout a folder belongs to, as (name, where hq fetches from and pushes to)."""
     common = pathlib.Path(git("rev-parse", "--path-format=absolute", "--git-common-dir", folder=folder))
     main = common.parent if common.name == ".git" else common
+    top = pathlib.Path(git("rev-parse", "--show-toplevel", folder=folder, check=False).stdout.strip() or main)
 
     def full(url):
-        return str((main / url).resolve()) if url and "://" not in url and ":" not in url.partition("/")[0] else url
-    # As written, since the owner's Git settings can put a password in what Git makes of it
-    written = git("config", "--get-all", "remote.origin.url", folder=folder, check=False).stdout.splitlines()
-    if len(written) > 1:
-        raise Refused("origin has more than one address in this repo, and hq can't tell which one is meant. Leave one: git remote set-url origin <address>")
-    url = full(written[0]) if written else ""
-    # Settings of this checkout alone don't reach hq's own copy
-    if url and full(git("ls-remote", "--get-url", "origin", folder=folder)) != git("ls-remote", "--get-url", url, folder="/"):
-        raise Refused("this checkout's own Git settings (url.<address>.insteadOf) send origin to another address, which hq's copy of the repo "
-                      "wouldn't see. Set origin to that address: git remote set-url origin <address>")
+        return str((top / url).resolve()) if "://" not in url and ":" not in url.partition("/")[0] else url
+
+    def used(repo):
+        """What Git makes of origin there, to fetch and to push. Never shown or kept: the owner's settings can put a password in it."""
+        return [[full(url) for url in git("remote", "get-url", "--all", *push, "origin", folder=repo).splitlines()] for push in ((), ("--push",))]
+    url = git("config", "--get", "remote.origin.url", folder=folder, check=False).stdout.strip()
+    if url:
+        url = full(url)
+        with tempfile.TemporaryDirectory() as copy:
+            git("init", "--quiet", folder=copy)
+            git("config", "remote.origin.url", url, folder=copy)
+            if used(folder) != used(copy):
+                raise Refused("hq's own copy would fetch or push somewhere else than this checkout does. Its origin has several addresses, an address "
+                              "of its own for pushing, or settings that only this checkout has. git remote -v shows them, and "
+                              "git config --show-origin --get-regexp '^(remote|url)' where they are set. Origin needs one address, set in this repo")
     return main.name.removesuffix(".git"), url
 
 
@@ -192,6 +199,8 @@ class Repo:
         # The tree, and then the files that conflict. A merge driver of the project's can write lines of its own before them
         lines = done.stdout.split("\n")
         start = max((at for at, line in enumerate(lines) if re.fullmatch("[0-9a-f]{40}|[0-9a-f]{64}", line)), default=None)
+        if done.returncode == 0 and start != len(lines) - 2:
+            raise Refused("a merge driver of this project writes to Git's own output. It has to write to stderr")
         if start is None or done.returncode not in (0, 1):
             raise Refused((done.stderr or done.stdout).strip()[-1500:])
         if done.returncode:

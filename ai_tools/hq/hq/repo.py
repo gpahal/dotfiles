@@ -205,16 +205,17 @@ class Repo:
             raise Refused(words[-1500:])
         raise Failed(words[-1500:])
 
-    def push_ticket_branch(self, commit, branch, ours):
-        """A pull request's own branch. False when someone else pushed to it, and then it stays as it is."""
-        there = self.git("ls-remote", "origin", f"refs/heads/{branch}").partition("\t")[0]
-        if there and there not in ours:
-            return False
+    def there(self, branch):
+        """The commit the host has on the branch now, or nothing."""
+        return self.git("ls-remote", "origin", f"refs/heads/{branch}").partition("\t")[0]
+
+    def push_ticket_branch(self, commit, branch, there):
+        """A pull request's own branch. False when someone else pushed to it meanwhile, and then it stays as it is."""
         return self.push(commit, branch, f"--force-with-lease=refs/heads/{branch}:{there}")
 
     def drop_ticket_branch(self, branch, ours):
         """Deletes a pull request's branch, unless someone else pushed to it. False when the host won't."""
-        there = self.git("ls-remote", "origin", f"refs/heads/{branch}").partition("\t")[0]
+        there = self.there(branch)
         return there not in ours or self.git("push", f"--force-with-lease=refs/heads/{branch}:{there}", "origin",
                                              f":refs/heads/{branch}", check=False).returncode == 0
 

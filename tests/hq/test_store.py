@@ -61,6 +61,9 @@ class Backups(unittest.TestCase):
         fresh.close()
         # What was lost had given numbers that this backup knows nothing of
         self.path.unlink()
+        self.store = self.open()
+        self.store.add("projects", name="begun anew", repo="y")
+        self.store.close()
         storage.restore(self.path, backup)
         self.store = self.open()
         self.assertGreater(self.store.add("projects", name="robot", repo="x"), 1000)

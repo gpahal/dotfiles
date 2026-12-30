@@ -70,7 +70,9 @@ class T3:
         return self.requests[request]
 
     def launched(self, project, request):
-        return self.requests.get(request)
+        found = self.requests.get(request)
+        # As T3 does, only what launch() started
+        return found if isinstance(found, str) else None
 
     def send(self, thread, message, request, schema=None):
         if request not in self.requests:

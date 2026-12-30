@@ -75,21 +75,21 @@ def restore(path, backup):
 
 def _skip_used_numbers(copy, replaced):
     """Numbers given since the backup are still the names of folders, branches and threads."""
-    tables = ("projects", "managers", "tasks", "tickets", "jobs", "events")
+    known = []
+    for path in (copy, replaced):
+        try:
+            old = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+            known.append(dict(old.execute("SELECT name, seq FROM sqlite_sequence")))
+            old.close()
+        except sqlite3.Error:
+            pass  # gone or damaged
     restored = sqlite3.connect(copy, isolation_level=None)
-    used = dict(restored.execute("SELECT name, seq FROM sqlite_sequence"))
-    try:
-        old = sqlite3.connect(f"{replaced.resolve().as_uri()}?mode=ro", uri=True)
-        newest = dict(old.execute("SELECT name, seq FROM sqlite_sequence"))
-        old.close()
-    except sqlite3.Error:
-        newest = {}
-    if not newest or any(newest.get(table, 0) < number for table, number in used.items()):
-        # Gone, damaged or begun anew, so it can't say. This is more than the days since a backup bring
-        newest = {table: used.get(table, 0) + 10000 for table in tables}
-    for table in tables:
+    for table in ("projects", "managers", "tasks", "tickets", "jobs", "events"):
+        # The replaced one may have begun anew after the real one was lost, so its numbers prove little.
+        # The gap is more than the days since a backup bring
+        newest = max(numbers.get(table, 0) for numbers in known) + 10000
         restored.execute("DELETE FROM sqlite_sequence WHERE name = ?", (table,))
-        restored.execute("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)", (table, max(used.get(table, 0), newest.get(table, 0))))
+        restored.execute("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)", (table, newest))
     restored.close()
 
 

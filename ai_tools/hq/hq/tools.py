@@ -220,12 +220,17 @@ class Tools:
             raise Refused("These are still open: " + "; ".join(f"task {task['id']} {task['title']}" for task in still) +
                           ". Ask the owner whether to finish or cancel them. If they are to be finished, turn off once they are.")
         acts = self.engine.acts(found)
+        # First what can fail, so that nothing is off by half
+        self.leave(found)
         with self.store.write():
             self.store.change("managers", found["id"], thread_id=None)
             self.store.run("UPDATE events SET ended_at = ? WHERE kind = 'act' AND ended_at IS NULL AND manager_id = ?", self.store.now(), found["id"])
-        self.leave(found)
-        return ("It is off. You are no longer a manager. Close the panel." +
-                (" Tell the owner these last things, since no manager deals with them now:\n" + "\n".join(f"- {act['text']}" for act in acts) if acts else ""))
+        return "It is off. You are no longer a manager. Close the panel." + self.last_things(acts)
+
+    @staticmethod
+    def last_things(acts):
+        return ("\nTell the owner these last things, since no manager deals with them now:\n" +
+                "\n".join(f"- {act['text']}" for act in acts)) if acts else ""
 
     @tool("Delete this manager with everything of its own, for /manager delete. The first call gives the question for the owner.", manager=MANAGER)
     def delete_manager(self, manager):
@@ -243,8 +248,8 @@ class Tools:
             listed = ", ".join(f"{number} {what}" for what, number in counts.items())
             return (self.ask(question) + f"\n\nTell them first what goes: {listed}, with its notes, pictures, and all code that isn't merged. "
                     f"Merged code and rules for the whole project stay.{unchecked} The nightly backups hold the rest for up to two days.")
-        self.engine.delete(project, found)
-        return "It is deleted. You are no longer a manager. Close the panel, and tell the owner that archived threads stay in Settings, Archive, until they delete them."
+        acts = self.engine.delete(project, found)
+        return "It is deleted. You are no longer a manager. Close the panel, and tell the owner that archived threads stay in Settings, Archive, until they delete them." + self.last_things(acts)
 
     @tool("Say how this project works. The first call gives the question for the owner.", reads=True, manager=MANAGER,
           branch=about(TEXT, "The development branch, which agents start from and merge to"),

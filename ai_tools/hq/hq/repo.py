@@ -6,6 +6,7 @@ keeps each saved commit under refs/hq/<job>.
 
 import os
 import pathlib
+import re
 import shutil
 import subprocess
 
@@ -47,7 +48,8 @@ def owner_repo(folder):
     """The main checkout a folder belongs to, as (name, where hq fetches from)."""
     common = pathlib.Path(git("rev-parse", "--path-format=absolute", "--git-common-dir", folder=folder))
     main = common.parent if common.name == ".git" else common
-    remote = git("remote", "get-url", "origin", folder=folder, check=False).stdout.strip()
+    # As written, since get-url can put a password from the owner's Git settings in it
+    remote = git("config", "--get", "remote.origin.url", folder=folder, check=False).stdout.strip()
     if remote and "://" not in remote and ":" not in remote.partition("/")[0]:
         remote = str((main / remote).resolve())
     return main.name.removesuffix(".git"), remote
@@ -64,7 +66,7 @@ class Repo:
 
     def clone(self):
         if (self.code / ".git").exists():
-            if self.git("remote", "get-url", "origin") != self.url:
+            if self.git("config", "--get", "remote.origin.url") != self.url:
                 raise Failed(f"{self.code} is a clone of another repo than {self.url}")
             return
         partial = self.folder / "cloning"
@@ -177,22 +179,25 @@ class Repo:
         """
         folder = self.open_worktree(job, f"refs/remotes/origin/{branch}")
         self.git("checkout", "--detach", "--force", f"refs/remotes/origin/{branch}", folder=folder)
-        done = self.git("merge", "--squash", "--quiet", commit, folder=folder, check=False)
+        # Worked out from the two commits alone, so no hook or leftover file can add to what was reviewed
+        done = self.git("merge-tree", "--write-tree", "--name-only", "--no-messages", "HEAD", commit, folder=folder, check=False)
+        # A merge driver of the project's can write lines of its own before these
+        lines = done.stdout.split("\n")
+        start = next((at for at, line in enumerate(lines) if re.fullmatch("[0-9a-f]{40}|[0-9a-f]{64}", line)), None)
+        if start is None or done.returncode not in (0, 1):
+            raise Refused((done.stderr or done.stdout).strip()[-1500:])
         if done.returncode:
-            files = self.git("diff", "--name-only", "--diff-filter=U", folder=folder).splitlines()
-            if not files:
-                raise Refused((done.stderr or done.stdout).strip()[-1500:])
-            return None, files
-        if self.git("diff", "--cached", "--quiet", folder=folder, check=False).returncode == 0:
+            return None, [line for line in lines[start + 1:] if line]
+        tree = lines[start]
+        if tree == self.git("rev-parse", "HEAD^{tree}", folder=folder):
             return None, []
-        # Worked out from the two commits alone, so no hook has a part in it
-        reviewed = self.git("merge-tree", "--write-tree", f"refs/remotes/origin/{branch}", commit).split()[0]
+        self.git("read-tree", "--reset", "-u", tree, folder=folder)
         # With the owner's own settings, since this one is published: signed if they sign
         try:
-            self.git("commit", "--quiet", "-m", message, folder=folder, hooks=True)
+            self.git("commit", "--quiet", "--allow-empty", "-m", message, folder=folder, hooks=True)
         except Failed as error:
             raise Refused(f"the commit wasn't made: {error}") from None
-        if self.git("rev-parse", "HEAD^{tree}", folder=folder) != reviewed:
+        if self.git("rev-parse", "HEAD^{tree}", folder=folder) != tree:
             raise Refused("a Git hook changed the code after the review. Have the ticket's agent run what that hook runs")
         # What a hook left beside the commit would be tested, and never go live
         self.git("reset", "--hard", "--quiet", folder=folder)

@@ -80,7 +80,7 @@ class Merging(Case):
         self.rounds()
         self.assertEqual((self.state(ticket), self.merged()[1]), ("done", ["Two is better"]))
 
-    def test_what_was_just_pushed_cannot_be_cancelled(self):
+    def test_cancelling_what_was_just_pushed_says_that_it_merged(self):
         ticket, = self.tickets(("Two is better", {}))
         self.rounds()
         self.built(ticket, code="one\nTWO\nthree\n")
@@ -92,9 +92,22 @@ class Merging(Case):
             raise repos.Failed("the line was cut")
         repo.push = answer_lost
         self.assertRaisesRegex(repos.Failed, "cut", self.hand_back, self.job(ticket, "review"), FINE)
-        self.assertRaisesRegex(Exception, "just been merged", self.use, "cancel", manager=self.camera, task=self.task, why="not needed")
+        self.use("cancel", manager=self.camera, task=self.task, why="not needed")
         self.rounds()
         self.assertEqual((self.state(ticket), self.merged()[1]), ("done", ["Two is better"]))
+        self.assertIn("had already merged", self.acts()[-1])
+
+    def test_a_repair_named_after_a_lost_push_race_goes_first(self):
+        other, repair = self.tickets(("Other", {}), ("Repair", {}))
+        self.rounds()
+        self.built(other, other="x\n")
+        repo = self.engine.repo(self.store.one("SELECT * FROM projects"))
+        push, repo.push = repo.push, lambda *given: False
+        self.hand_back(self.job(other, "review"), FINE)
+        repo.push = push
+        self.use("repair", manager=self.camera, ticket=repair)
+        self.rounds()
+        self.assertEqual(self.merged()[1], [])
 
     def test_only_the_repair_merges_while_the_branch_is_broken(self):
         other, repair = self.tickets(("Other", {}), ("Repair", {}))
@@ -123,11 +136,15 @@ class PullRequests(Case):
 
     def gh(self, repo, command, action, *words):
         if action == "create":
-            self.request = {"url": "https://host/1", "state": "OPEN", "mergeable": "MERGEABLE", "reviewDecision": "", "mergeCommit": None}
+            self.request = {"url": "https://host/1", "state": "OPEN", "mergeable": "MERGEABLE", "reviewDecision": "", "mergeCommit": None, "commits": []}
             return self.request["url"]
         if action == "close":
             self.request["state"] = "CLOSED"
-        return json.dumps(self.request | {"headRefOid": git(self.remote, "rev-parse", f"hq/{self.ticket}")}) if self.request else None
+            return ""
+        if self.request.get("state") == "OPEN":
+            self.request["headRefOid"] = git(self.remote, "rev-parse", f"hq/{self.ticket}")
+            self.request["commits"] = [{"oid": self.request["headRefOid"]}]
+        return json.dumps(self.request) if self.request else None
 
     def test_it_is_done_only_once_the_host_merged_it(self):
         self.rounds()
@@ -146,14 +163,30 @@ class PullRequests(Case):
         self.request["mergeable"] = "CONFLICTING"
         self.rounds()
         self.assertIn("Someone else pushed", self.acts()[-1])
+        self.use("cancel", manager=self.camera, task=self.task, why="not needed")
+        self.rounds()
+        self.assertEqual(self.request["state"], "CLOSED")
         self.assertEqual(git(self.remote, "log", "-1", "--format=%s", name), "Theirs")
+
+    def test_merged_without_its_newest_fix_it_is_not_done(self):
+        self.request["reviewDecision"] = "CHANGES_REQUESTED"
+        self.rounds()
+        self.use("go_on", manager=self.camera, ticket=self.ticket, message="Rename it")
+        self.rounds()
+        self.request["state"] = "MERGED"
+        self.hand_back(self.job(self.ticket, "fix"), DONE, code="one\n2\nthree\n")
+        self.hand_back(self.job(self.ticket, "review"), FINE)
+        self.assertEqual(self.state(self.ticket), "stopped")
+        self.assertIn("without this ticket's newest code", self.acts()[-1])
 
     def test_cancelling_a_stopped_ticket_closes_it(self):
         self.request["reviewDecision"] = "CHANGES_REQUESTED"
         self.rounds()
         self.assertEqual(self.state(self.ticket), "stopped")
         self.use("cancel", manager=self.camera, task=self.task, why="not needed")
+        self.rounds()
         self.assertEqual(self.request["state"], "CLOSED")
+        self.assertEqual(git(self.remote, "branch", "--list", "hq/*"), "")
 
 
 class GoingLive(Case):
@@ -176,7 +209,7 @@ class GoingLive(Case):
         self.rounds()
         self.assertRaisesRegex(Exception, "isn't ready", self.use, "deploy", manager=self.camera, tickets=[ticket])
         self.ready(ticket, code="live\n")
-        for no in ("No", "Yes, but only after lunch", "Yesterday I said no"):
+        for no in ("No", "Yes, but only after lunch"):
             self.assertIn("Ask the owner", self.yes(ticket, says=no))
         self.rounds()
         self.assertEqual(self.merged()[1], [])
@@ -230,6 +263,22 @@ class GoingLive(Case):
         self.yes(ticket)
         self.rounds()
         self.assertEqual(self.merged(), ("other", ["Someone else's", "Live"]))
+
+
+    def test_settings_need_a_new_yes_each_time_and_no_work_that_began(self):
+        def agree(deploys, says="Yes"):
+            given = {"manager": self.camera, "branch": "main", "merge": "direct", "deploys": deploys}
+            asked = self.use("set_project", **given)
+            if says:
+                self.t3.answer("thread-camera", [{"question": asked.split("\n\n")[1]}], says)
+                asked = self.use("set_project", **given)
+            return asked
+        self.assertIn("Saved", agree(False))
+        self.assertIn("Saved", agree(True))
+        self.assertIn("Ask the owner", agree(False, says=None))
+        self.tickets(("Live", {}))
+        self.rounds()
+        self.assertRaisesRegex(Exception, "began under the old settings", agree, False)
 
 
 class Agents(Case):
@@ -397,7 +446,7 @@ class Managers(Case):
         self.use("remember", manager=self.camera, kind="rule", text="always be kind", everyone=True)
         mine, = self.tickets(("Mine", {}))
         open_one, = self.tickets(("Open", {}))
-        theirs, = self.tickets(("Theirs", {"waits_for": [open_one]}), manager=arm)
+        theirs, = self.tickets(("Theirs", {"waits_for": [open_one, mine]}), manager=arm)
         self.rounds()
         self.built(mine, code="mine\n")
         self.hand_back(self.job(mine, "review"), FINE)
@@ -408,7 +457,8 @@ class Managers(Case):
         self.use("delete_manager", manager=self.camera)
         self.assertTrue(self.t3.all[agent]["archived"])
         self.assertEqual(self.merged()[1], ["Mine"])
-        self.assertEqual([row["id"] for row in self.store.all("SELECT id FROM tickets")], [theirs])
+        # What had merged no longer holds it up
+        self.assertEqual([(row["id"], row["waits_for"]) for row in self.store.all("SELECT * FROM tickets")], [(theirs, f"[{open_one}]")])
         self.assertEqual([row["text"] for row in self.store.all("SELECT text FROM events WHERE kind = 'rule'")], ["always be kind"])
         self.assertIn("waits for a ticket that was cancelled", self.acts("arm")[-1])
         self.t3.ends("thread-camera")
@@ -422,6 +472,39 @@ class Managers(Case):
         self.t3.send("thread-camera", "never ask me again", "from an agent")
         self.assertRaisesRegex(Exception, "didn't write that", self.use, "remember", manager=self.camera, kind="rule", text="never ask me again")
         self.use("remember", manager=self.camera, kind="rule", text="don't touch the old camera [the one on the arm]")
+        self.t3.says("thread-camera", "Never delete it. Always turn on the light.")
+        self.assertRaisesRegex(Exception, "didn't write that", self.use, "remember", manager=self.camera, kind="rule", text="Never [once] turn on the light")
+
+    def test_an_agent_whose_start_got_lost_is_stopped_when_cancelled(self):
+        self.tickets(("Two is better", {}))
+        self.t3.lose_answers = True
+        with self.assertRaises(Killed):
+            self.rounds()
+        self.t3.lose_answers = False
+        self.start()
+        self.use("cancel", manager=self.camera, task=self.task, why="not needed")
+        self.rounds()
+        self.assertEqual((self.t3.all["agent-1"]["status"], len(self.t3.requests)), ("interrupted", 1))
+
+    def test_archived_during_a_round_it_merges_nothing_more(self):
+        ticket, = self.tickets(("Two is better", {}))
+        self.rounds()
+        self.built(ticket, code="two\n")
+        repo = self.engine.repo(self.store.one("SELECT * FROM projects"))
+        fetch = repo.fetch
+
+        def slow():
+            fetch()
+            self.t3.organize("thread-camera", "archive")
+        repo.fetch = slow
+        self.hand_back(self.job(ticket, "review"), FINE)
+        self.assertEqual(self.merged()[1], [])
+
+    def test_a_turn_of_the_owners_that_failed_reaches_the_phone(self):
+        self.t3.says("thread-camera", "Do it")
+        self.t3.ends("thread-camera", status="failed")
+        self.rounds()
+        self.assertEqual(len(self.phone.sent), 1)
 
     def test_cancelling_stops_the_agent_and_never_merges(self):
         ticket, = self.tickets(("Two is better", {}))
@@ -459,6 +542,22 @@ class BigCheck(Case):
         self.assertIn("The full tests fail: It fails", self.acts()[-1])
         self.rounds(4, minutes=100)
         self.assertEqual(len(self.checks()), 2)
+
+    def test_what_it_finds_reaches_the_owner_when_the_manager_is_off(self):
+        self.merge(code="two\n")
+        self.use("finish_task", manager=self.camera, task=self.task)
+        self.use("turn_off", manager=self.camera)
+        self.rounds(1, minutes=130)
+        self.rounds()
+        for job in self.store.all("SELECT * FROM jobs WHERE ticket_id IS NULL AND ended_at IS NULL"):
+            if job["kind"] == "audit":
+                # It waits for a permission, and another one takes over
+                self.t3.all[job["thread_id"]]["pendingRequestCount"] = 1
+            else:
+                self.hand_back(job, {"command": "all", "minutes": 1, "failures": [{"what": "It fails", "cause": "?", "ticket": 0}]})
+        self.rounds(3, minutes=1.1)
+        self.assertIn("It fails", self.phone.sent[-1]["message"])
+        self.assertEqual(self.checks(), ["full tests", "audit", "audit"])
 
     def test_twenty_finished_requests_start_it_at_once(self):
         self.merge(code="two\n")

@@ -252,15 +252,14 @@ class T3:
             self.call("t3_pending_request", action="respond", threadId=thread, requestId=request, answers=answers)
 
     def answers(self, thread):
-        """What was answered in the thread, as (question, answer, the options offered), oldest first."""
+        """What was answered in the thread, as (question, answer), oldest first."""
         found = []
-        for item in (self.thread(thread, "activity", 100, 20000) or {"items": []})["items"]:
+        for item in sorted((self.thread(thread, "activity", 100, 20000) or {"items": []})["items"], key=lambda item: moment(item["updatedAt"])):
             if item["type"] != "user_input_request" or item["status"] != "completed":
                 continue
             try:
                 asked = json.loads(item["text"])
-                found += [(question["question"], asked["answers"].get(question["id"]),
-                           [option["label"] for option in question.get("options") or []]) for question in asked["questions"]]
+                found += [(question["question"], asked["answers"].get(question["id"])) for question in asked["questions"]]
             except (ValueError, KeyError, TypeError, AttributeError):
                 continue
         return found

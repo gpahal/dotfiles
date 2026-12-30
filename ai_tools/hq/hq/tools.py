@@ -120,26 +120,23 @@ class Tools:
 
     def owner_said(self, manager, words):
         """The owner's words count only as they wrote them, in one message or answer in this manager's thread."""
-        parts = [part for part in (plain(part).strip(" .,\"'") for part in re.split(r"\[[^\]]*\]", words)) if part]
-        wanted = re.compile(".*".join(map(re.escape, parts)))
+        # Without the additions it must stand there in one piece, or they could turn its meaning around
+        wanted = plain(re.sub(r"\[[^\]]*\]", " ", words)).strip(" .,\"'")
         found = self.t3.thread(manager["thread_id"], limit=100, longest=20000) or {"items": []}
         said = [item["text"] for item in found["items"] if item["type"] == "user_message" and item["createdBy"] == "user"]
-        said += [as_text(answer) for _, answer, _ in self.t3.answers(manager["thread_id"]) if answer and answer != engines.NOT_ANSWERED]
-        if not parts or not any(wanted.search(plain(words)) for words in said):
+        said += [as_text(answer) for _, answer in self.t3.answers(manager["thread_id"]) if answer and answer != engines.NOT_ANSWERED]
+        if not wanted or not any(wanted in plain(words) for words in said):
             raise Refused("The owner didn't write that here. Quote their exact words, with anything you add in [brackets].")
 
     def answered(self, manager, question):
-        """Whether the owner chose Yes for exactly this question. The newest answer counts, and a yes with a condition doesn't."""
-        said = [(as_text(answer), options) for asked, answer, options in self.t3.answers(manager["thread_id"]) if plain(asked) == plain(question)]
-        if not said:
-            return False
-        answer, options = said[-1]
-        return plain(answer).strip(".!") == "yes" or answer.startswith("Yes") and answer in options
+        """Whether the owner chose Yes for exactly this question. The newest answer counts, and a yes with anything more doesn't."""
+        said = [as_text(answer) for asked, answer in self.t3.answers(manager["thread_id"]) if plain(asked) == plain(question)]
+        return bool(said) and plain(said[-1]).removesuffix("(recommended)").strip(" .!") == "yes"
 
     @staticmethod
     def ask(question):
-        return (f"Ask the owner with your question tool, with exactly this question and the options Yes and No, each with what it does. "
-                f"If they say Yes, call this again. No other answer counts.\n\n{question}")
+        return (f"Ask the owner with your question tool, with exactly this question and two options labelled exactly \"Yes\" and \"No\". What each does "
+                f"goes in its description. If they say Yes, call this again. No other answer counts.\n\n{question}")
 
     # The manager itself
 
@@ -237,9 +234,11 @@ class Tools:
             ("rules", "events", "ended_at IS NULL AND kind = 'rule' AND manager_id = ?"))}
         question = f"Delete the {found['name']} manager of {project['name']} (number {found['id']}) for good?"
         if not self.answered(found, question):
+            mine = [f"#{ticket['id']}" for ticket in self.engine.merged_since(project, "full tests") if ticket["manager_id"] == found["id"]]
+            unchecked = f" The full tests and the audit haven't covered {', '.join(mine)} yet, and don't start for them any more." if mine else ""
             listed = ", ".join(f"{number} {what}" for what, number in counts.items())
             return (self.ask(question) + f"\n\nTell them first what goes: {listed}, with its notes, pictures, and all code that isn't merged. "
-                    "Merged code and rules for the whole project stay. The nightly backups hold the rest for up to two days.")
+                    f"Merged code and rules for the whole project stay.{unchecked} The nightly backups hold the rest for up to two days.")
         self.engine.delete(project, found)
         return "It is deleted. You are no longer a manager. Close the panel, and tell the owner that archived threads stay in Settings, Archive, until they delete them."
 
@@ -262,14 +261,23 @@ class Tools:
                           "On GitHub: branch protection, 'Require branches to be up to date before merging'. Ask the owner to turn it on.")
         way = "each finished ticket is merged directly" if merge == "direct" else "each finished ticket gets a pull request"
         live = "merging puts it live, so all tests run and you are asked first" if deploys else "merging doesn't put anything live"
-        question = f"For {project['name']}: work goes to the branch {branch}, {way}, and {live}. Is that right?"
-        if not self.answered(found, question):
-            return self.ask(question)
         with self.engine.lock:
-            if self.store.one("SELECT 1 FROM jobs WHERE project_id = ? AND ended_at IS NULL AND (kind = 'merge' OR kind = 'full tests' AND ticket_id IS NOT NULL)",
-                              project["id"]):
-                raise Refused("A ticket is being merged, or its pull request is open. Call this again once that is over.")
-            self.store.change("projects", project["id"], settings=json.dumps({"branch": branch, "merge": merge, "deploys": deploys}))
+            begun = self.store.all("SELECT DISTINCT tickets.id FROM tickets JOIN jobs ON jobs.ticket_id = tickets.id WHERE project_id = ? "
+                                   "AND reviewers > 0 AND (state IN ('open', 'stopped') OR ended_at IS NULL) ORDER BY tickets.id", project["id"])
+            if begun:
+                raise Refused("Work that began under the old settings has to be merged or cancelled first: " +
+                              ", ".join(f"#{ticket['id']}" for ticket in begun) + ".")
+            # Names the settings it replaces, so an old yes never counts again
+            last = self.store.one("SELECT * FROM events WHERE project_id = ? AND kind = 'history' AND text LIKE 'Settings agreed:%' ORDER BY id DESC",
+                                  project["id"])
+            question = f"For {project['name']}: work goes to the branch {branch}, {way}, and {live}. Is that right?"
+            if last:
+                question += f" This replaces settings {last['id']}, from {handover.day(last['at'])} {handover.clock(last['at'])}."
+            if not self.answered(found, question):
+                return self.ask(question)
+            with self.store.write():
+                self.store.change("projects", project["id"], settings=json.dumps({"branch": branch, "merge": merge, "deploys": deploys}))
+                self.store.event("history", f"Settings agreed: {branch}, {merge}, {'goes live' if deploys else 'does not go live'}", project["id"])
         return ("Saved. If AGENTS.md doesn't say this yet, make adding it your first ticket: a short section with the development branch, how work "
                 "is merged, and whether merging deploys.")
 
@@ -480,7 +488,7 @@ class Tools:
     def replace_agent(self, manager, ticket, why):
         found = self.manager(manager)
         self.ticket(found, ticket)
-        running = [job for job in self.engine.jobs(ticket) if not job["ended_at"] and job["kind"] != "merge"]
+        running = [job for job in self.engine.jobs(ticket) if not job["ended_at"] and job["thread_id"]]
         if not running:
             raise Refused(f"No agent works on #{ticket} now.")
         for job in running:
@@ -504,7 +512,7 @@ class Tools:
             with self.store.write():
                 self.close_task(task, "cancelled")
                 self.store.event("history", f"Task {task} cancelled: {why}", found["project_id"], found["id"], task)
-        return "Cancelled." + (f" Already merged, and it stays: {', '.join(merged)}." if merged else "")
+        return "Cancelled. Agents still at work on it stop within seconds." + (f" Already merged, and it stays: {', '.join(merged)}." if merged else "")
 
     # Merging
 

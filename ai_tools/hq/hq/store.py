@@ -78,15 +78,15 @@ def _skip_used_numbers(copy, replaced):
     tables = ("projects", "managers", "tasks", "tickets", "jobs", "events")
     restored = sqlite3.connect(copy, isolation_level=None)
     used = dict(restored.execute("SELECT name, seq FROM sqlite_sequence"))
-    newest = {}
-    if replaced.exists():
-        try:
-            old = sqlite3.connect(f"{replaced.resolve().as_uri()}?mode=ro", uri=True)
-            newest = dict(old.execute("SELECT name, seq FROM sqlite_sequence"))
-            old.close()
-        except sqlite3.Error:
-            # Too damaged to say. More than two days bring
-            newest = {table: used.get(table, 0) + 10000 for table in tables}
+    try:
+        old = sqlite3.connect(f"{replaced.resolve().as_uri()}?mode=ro", uri=True)
+        newest = dict(old.execute("SELECT name, seq FROM sqlite_sequence"))
+        old.close()
+    except sqlite3.Error:
+        newest = {}
+    if any(newest.get(table, 0) < number for table, number in used.items()):
+        # Gone, damaged or begun anew, so it can't say. This is more than the days since a backup bring
+        newest = {table: used.get(table, 0) + 10000 for table in tables}
     for table in tables:
         restored.execute("DELETE FROM sqlite_sequence WHERE name = ?", (table,))
         restored.execute("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)", (table, max(used.get(table, 0), newest.get(table, 0))))

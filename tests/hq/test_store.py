@@ -52,6 +52,16 @@ class Backups(unittest.TestCase):
         self.addCleanup(replaced.close)
         self.assertEqual(replaced.execute("SELECT count(*) FROM events").fetchone(), (2,))
 
+    def test_a_restore_without_the_lost_database_leaves_a_gap(self):
+        self.store.event("note", "one", self.project)
+        backup = self.store.back_up()
+        later = self.store.event("note", "two", self.project)
+        self.store.close()
+        self.path.unlink()
+        storage.restore(self.path, backup)
+        self.store = self.open()
+        self.assertGreater(self.store.event("note", "three", self.project), later)
+
     def test_restoring_something_else_changes_nothing(self):
         self.store.close()
         other = self.path.with_name("other.db")

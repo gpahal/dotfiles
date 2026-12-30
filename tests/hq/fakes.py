@@ -115,7 +115,7 @@ class T3:
                                                               "options": [{"label": "Yes"}, {"label": "No"}]}])
 
     def answer(self, thread, questions, text):
-        self.all[thread]["answered"] += [(question["question"], text, ["Yes", "No"]) for question in questions]
+        self.all[thread]["answered"] += [(question["question"], text) for question in questions]
         self.all[thread].update(pendingRequestCount=0, asked=[])
 
     def answers(self, thread):

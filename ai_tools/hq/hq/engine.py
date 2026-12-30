@@ -72,17 +72,20 @@ class Engine:
     def run(self):
         while not self._stop.is_set():
             self.wake.clear()
-            try:
-                # Not during a tool that stops agents or deletes a manager
-                with self.lock:
-                    self.round()
-                self.problem, self._failing_since = None, 0
-            except (t3_code.Unreachable, t3_code.Failed, repos.Failed) as error:
-                self._failed(str(error))
-            except Exception as error:  # hq goes on, and shows it until a round works
-                logging.exception("a round failed")
-                self._failed(f"{type(error).__name__}: {error}")
+            self.try_round()
             self.wake.wait(ROUND)
+
+    def try_round(self):
+        try:
+            # Not during a tool that stops agents or deletes a manager
+            with self.lock:
+                self.round()
+            self.problem, self._failing_since = None, 0
+        except (t3_code.Unreachable, t3_code.Failed, repos.Failed) as error:
+            self._failed(str(error))
+        except Exception as error:  # hq goes on, and shows it until a round works
+            logging.exception("a round failed")
+            self._failed(f"{type(error).__name__}: {error}")
 
     def _failed(self, why):
         now = self.store.now()
@@ -110,12 +113,12 @@ class Engine:
                 self.leaving.discard(thread)
         now = self.store.now()
         if now - self._minute >= MINUTE:
-            self._minute = now
             for project in self.store.all("SELECT * FROM projects"):
                 self._try(errors, self.check, project)
             self._try(errors, self.check_machine)
             if not errors:
-                self.checked_at = now
+                # Until it works it is tried each round, so its trouble isn't taken for over in between
+                self.checked_at = self._minute = now
         if errors:
             raise errors[0]
 
@@ -475,13 +478,27 @@ class Engine:
     def prepare(self, project, job, ticket):
         """Makes the commit that would go live, for its tests. Returns the job, or None when there is none to test."""
         repo, branch = self.repo(project), self.branch(project)
-        made, files = repo.squash(job["id"], self.reviewed(ticket["id"]), branch, self.message(ticket))
+        try:
+            made, files = self.squash(project, job, ticket)
+        except repos.Refused as error:
+            self.store.change("jobs", job["id"], result=json.dumps({"failures": [], "problem": f"it couldn't be merged: {error}"}),
+                              ended_at=self.store.now())
+            return None
         if made:
             self.store.change("jobs", job["id"], code=made)
             return job | {"code": made}
         found = {"failures": [], "conflicts": files} if files else {"failures": [], "merged": repo.tip(branch)}
         self.store.change("jobs", job["id"], result=json.dumps(found), ended_at=self.store.now())
         return None
+
+    def squash(self, project, job, ticket):
+        """The commit to publish. Without what was rolled back since the review, which the reviewer took for merged code."""
+        repo, branch = self.repo(project), self.branch(project)
+        review = next(other for other in reversed(self.jobs(ticket["id"])) if other["kind"] == "review")
+        base = repo.kept(review["id"])
+        if base and not repo.contains(branch, base):
+            raise repos.Refused(f"{branch} was rolled back after the review, and this ticket's code still has what was taken out")
+        return repo.squash(job["id"], review["code"], branch, self.message(ticket))
 
     def reviewed(self, ticket):
         """The commit that was reviewed last."""
@@ -497,7 +514,11 @@ class Engine:
 
     def open_folder(self, project, job, ticket):
         conflict = self.branch(project) if ticket and self.conflicting(ticket, job) else None
-        self.repo(project).open_worktree(job["id"], job["code"], conflict)
+        repo = self.repo(project)
+        repo.open_worktree(job["id"], job["code"], conflict)
+        if job["kind"] == "review":
+            # What the reviewer takes as already there. squash() needs it later
+            repo.keep(job["id"], repo.git("merge-base", job["code"], f"refs/remotes/origin/{self.branch(project)}"))
 
     def prompt(self, project, job, ticket):
         if job["kind"] == "look":
@@ -523,7 +544,7 @@ class Engine:
             files = repo.git("diff", "--name-only", "--diff-filter=U", folder=repo.worktree(job["id"])).splitlines()
             return prompts.fix(ticket, rules, notes, jobs, why, branch, files)
         if job["kind"] == "review":
-            return prompts.review(ticket, rules, notes, jobs, repo.git("merge-base", job["code"], f"refs/remotes/origin/{branch}"))
+            return prompts.review(ticket, rules, notes, jobs, repo.kept(job["id"]))
         if job["kind"] == "full tests":
             return prompts.full_tests([ticket | {"code": job["code"]}])
         return prompts.research(ticket, rules, notes)
@@ -781,7 +802,7 @@ class Engine:
                 self.end_merge(project, job, {"merged": job["code"]} if self.may_push(project, ticket) and repo.push(job["code"], branch)
                                else {"moved": True})
             else:
-                made, files = repo.squash(job["id"], self.reviewed(ticket["id"]), branch, self.message(ticket))
+                made, files = self.squash(project, job, ticket)
                 if made is None:
                     self.end_merge(project, job, {"conflicts": files} if files else {"merged": repo.tip(branch)})
                     return
@@ -835,7 +856,7 @@ class Engine:
         repo, made = self.repo(project), job["code"]
         if not settings["deploys"]:
             repo.fetch()
-            made, files = repo.squash(job["id"], self.reviewed(ticket["id"]), settings["branch"], self.message(ticket))
+            made, files = self.squash(project, job, ticket)
             if made is None:
                 self.end_merge(project, job, {"conflicts": files} if files else {"merged": repo.tip(settings["branch"])})
                 return
@@ -1030,7 +1051,7 @@ class Engine:
     def merged_since(self, project, kind, before=None):
         """The tickets merged since that check, which it can't have seen."""
         last = self.last_check(project, kind, before)
-        return self.store.all("SELECT tickets.*, jobs.code, jobs.ended_at, tasks.manager_id FROM jobs JOIN tickets ON tickets.id = ticket_id "
+        return self.store.all("SELECT tickets.*, json_extract(result, '$.merged') AS code, jobs.ended_at, tasks.manager_id FROM jobs JOIN tickets ON tickets.id = ticket_id "
                               "JOIN tasks ON tasks.id = task_id WHERE jobs.project_id = ? AND kind = 'merge' AND ended_at >= ? "
                               "AND json_extract(result, '$.merged') IS NOT NULL ORDER BY jobs.id",
                               project["id"], last["started_at"] if last else 0)

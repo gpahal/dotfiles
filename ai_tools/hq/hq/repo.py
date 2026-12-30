@@ -124,7 +124,7 @@ class Repo:
         if self.merging(job) or self.git("diff", "--cached", "--quiet", folder=folder, check=False).returncode:
             self._commit(folder, message)
         commit = self.git("rev-parse", "HEAD", folder=folder)
-        self.git("update-ref", f"{SAVED}/{job}", commit)
+        self.keep(job, commit)
         return commit
 
     def _merge(self, folder, branch):
@@ -145,7 +145,7 @@ class Repo:
         if files:
             self.git("merge", "--abort", folder=folder)
         commit = self.git("rev-parse", "HEAD", folder=folder)
-        self.git("update-ref", f"{SAVED}/{job}", commit)
+        self.keep(job, commit)
         return commit, files
 
     # Looking
@@ -181,12 +181,15 @@ class Repo:
         if self.git("diff", "--cached", "--quiet", folder=folder, check=False).returncode == 0:
             return None, []
         # With the owner's own settings, since this one is published: signed if they sign
+        reviewed = self.git("write-tree", folder=folder)
         try:
             self.git("commit", "--quiet", "-m", message, folder=folder)
         except Failed as error:
             raise Refused(f"the commit wasn't made: {error}") from None
+        if self.git("rev-parse", "HEAD^{tree}", folder=folder) != reviewed:
+            raise Refused("the project's commit hook changed the code after the review. Have the ticket's agent run what that hook runs")
         made = self.git("rev-parse", "HEAD", folder=folder)
-        self.git("update-ref", f"{SAVED}/{job}", made)
+        self.keep(job, made)
         return made, []
 
     def push(self, commit, branch, *options):
@@ -218,6 +221,12 @@ class Repo:
         there = self.there(branch)
         return there not in ours or self.git("push", f"--force-with-lease=refs/heads/{branch}:{there}", "origin",
                                              f":refs/heads/{branch}", check=False).returncode == 0
+
+    def keep(self, job, commit):
+        self.git("update-ref", f"{SAVED}/{job}", commit)
+
+    def kept(self, job):
+        return self.git("rev-parse", "--verify", "--quiet", f"{SAVED}/{job}", check=False).stdout.strip()
 
     def forget(self, jobs):
         for job in jobs:

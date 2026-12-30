@@ -109,6 +109,27 @@ class Merging(Case):
         self.rounds()
         self.assertEqual(self.merged()[1], [])
 
+    def test_only_what_was_reviewed_merges(self):
+        git(self.mine, "commit", "--quiet", "--allow-empty", "-m", "Kept")
+        (self.mine / "bad").write_text("bad\n")
+        git(self.mine, "add", "bad")
+        git(self.mine, "commit", "--quiet", "-m", "Rolled back later")
+        git(self.mine, "push", "--quiet")
+        hooked, rolled = self.tickets(("Hooked", {}), ("Rolled back", {}))
+        self.rounds()
+        self.built(hooked, one="1\n")
+        self.built(rolled, two="2\n")
+        hook = self.folder / "hq/projects/1/code/.git/hooks/pre-commit"
+        hook.write_text("#!/bin/sh\necho made > generated; git add generated\n")
+        hook.chmod(0o755)
+        self.hand_back(self.job(hooked, "review"), FINE)
+        self.assertIn("commit hook changed the code", self.acts()[-1])
+        hook.unlink()
+        git(self.mine, "push", "--quiet", "--force", "origin", "HEAD^:main")
+        self.hand_back(self.job(rolled, "review"), FINE)
+        self.assertIn("was rolled back after the review", self.acts()[-1])
+        self.assertEqual(self.merged()[1], ["Kept"])
+
     def test_only_the_repair_merges_while_the_branch_is_broken(self):
         other, repair = self.tickets(("Other", {}), ("Repair", {}))
         self.use("repair", manager=self.camera, ticket=repair)
@@ -589,6 +610,19 @@ class BigCheck(Case):
         self.rounds(3, minutes=1.1)
         self.assertIn("It fails", self.phone.sent[-1]["message"])
         self.assertEqual(self.checks(), ["full tests", "audit", "audit"])
+
+    def test_the_owner_hears_when_it_cannot_start(self):
+        self.merge(code="two\n")
+        self.rounds(1, minutes=130)
+        self.store.run("DELETE FROM jobs WHERE ticket_id IS NULL")
+
+        def cut_off():
+            raise repos.Failed("no way to the host")
+        self.engine.repo(self.store.one("SELECT * FROM projects")).fetch = cut_off
+        for _ in range(140):
+            self.at += 5
+            self.engine.try_round()
+        self.assertIn("no way to the host", self.phone.sent[-1]["message"])
 
     def test_twenty_finished_requests_start_it_at_once(self):
         self.merge(code="two\n")

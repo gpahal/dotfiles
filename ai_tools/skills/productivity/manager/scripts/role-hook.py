@@ -22,7 +22,8 @@ def main():
     call = json.load(sys.stdin)
     event = call.get("hook_event_name")
     shortened = event == "SessionStart" and call.get("source") == "compact"
-    if not thread or not (shortened or event == "UserPromptSubmit") or BROUGHT.search(str(call.get("prompt"))[:1000]):
+    # A manager's own helper has its thread ID too
+    if call.get("agent_id") or not thread or not (shortened or event == "UserPromptSubmit") or BROUGHT.search(str(call.get("prompt"))[:1000]):
         return
     request = urllib.request.Request(os.environ.get("HQ_HAND_OVER_URL", URL), json.dumps({"thread": thread, "full": shortened}).encode(),
                                      {"Content-Type": "application/json"})

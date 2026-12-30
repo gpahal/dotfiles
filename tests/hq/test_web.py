@@ -63,7 +63,7 @@ class Web(Case):
         said = {"hook_event_name": "UserPromptSubmit", "prompt": "Hello"}
         self.assertIn("robot/camera", self.hook(**said))
         self.assertIn("You are the manager", self.hook(hook_event_name="SessionStart", source="compact"))
-        for quiet in (self.hook(hook_event_name="SessionStart", source="startup"), self.hook("another", **said), self.hook("", **said),
+        for quiet in (self.hook(hook_event_name="SessionStart", source="startup"), self.hook("another", **said), self.hook("", **said), self.hook(agent_id="helper", **said),
                       self.hook(port=1, **said), self.hook(hook_event_name="UserPromptSubmit", prompt="[hq 12, 14:32, robot/camera. Not from the owner]")):
             self.assertEqual(quiet, "")
 

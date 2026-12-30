@@ -157,6 +157,8 @@ start_hq() {
 apply() {
     local host result=0 MEMO_SCOPE="${MEMO_SCOPE:-$((MEMO_SEQ += 1))}"
     echo "Setting up hq..."
+    # Where the t3-code step puts t3, which a shell from before doesn't have on its PATH
+    local PATH="$HOME/.local/bin:$PATH"
     require_cmd jq || return 1
     require_cmd curl || return 1
     require_cmd tailscale || return 1

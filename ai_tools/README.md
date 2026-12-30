@@ -1,6 +1,6 @@
 # AI tools
 
-Setup for [Claude Code](#claude-code), the Claude desktop app, [Codex](#codex) CLI, [Antigravity](#antigravity), and [T3 Code](#t3-code), on the laptop (macOS) and the desktop ([Ubuntu](#ubuntu-1)), with their [privacy](#privacy) settings, [user-level instructions](#user-level-instructions), and [skills](#skills).
+Setup for [Claude Code](#claude-code), the Claude desktop app, [Codex](#codex) CLI, [Antigravity](#antigravity), [T3 Code](#t3-code), and [hq](#hq), on the laptop (macOS) and the desktop ([Ubuntu](#ubuntu-1)), with their [privacy](#privacy) settings, [user-level instructions](#user-level-instructions), and [skills](#skills).
 
 The laptop is the MacBook Pro, and the desktop the Ubuntu machine, as the [main README](../README.md) says.
 
@@ -18,9 +18,9 @@ bash setup.sh codex skills # only these steps
 bash setup.sh --status ai  # report only
 ```
 
-The steps, in order, are `claude-code`, `claude-desktop`, `codex`, `antigravity`, `t3-code`, `skills`, and `manual-steps`. Ubuntu Server skips the desktop apps. Each is `ai_tools/<step>/install.sh`, apart from `manual-steps`, which prints every manual step left, these last. `bash setup.sh claude` runs `claude-code` and `claude-desktop`.
+The steps, in order, are `claude-code`, `claude-desktop`, `codex`, `antigravity`, `t3-code`, `hq`, `skills`, and `manual-steps`. Ubuntu Server skips the desktop apps. Each is `ai_tools/<step>/install.sh`, apart from `manual-steps`, which prints every manual step left, these last. `bash setup.sh claude` runs `claude-code` and `claude-desktop`.
 
-They work like the rest of [`setup.sh`](../README.md#how-setup-works). A model, effort, status line, or notification channel you set is kept unless you agree to replace it. The steps skip the Claude and T3 Code apps' settings while the apps run, since the apps overwrite them. On macOS they first ask to quit the apps, so run setup from Ghostty, not T3 Code. They add no MCP servers.
+They work like the rest of [`setup.sh`](../README.md#how-setup-works). A model, effort, status line, or notification channel you set is kept unless you agree to replace it. The steps skip the Claude and T3 Code apps' settings while the apps run, since the apps overwrite them. On macOS they first ask to quit the apps, so run setup from Ghostty, not T3 Code. They add one MCP server, [hq](#hq)'s, to T3 Code on Ubuntu.
 
 **(script)** marks what setup does.
 
@@ -63,7 +63,7 @@ Desktop notifications work in Ghostty, iTerm2, and kitty, inside tmux too. Elsew
 - **Status line (script).** [`claude-code/statusline.sh`](./claude-code/statusline.sh): `Opus 5.6 · high · ctx 43% · 5h 24% · main`.
 - **Subagents (script).** [`claude-code/subagent-hook.sh`](./claude-code/subagent-hook.sh) starts a Fable session's subagents on Opus. Under any other model they run on that model. Either way they run at the session's effort, not Claude Code's `medium`, unless the agent names a model or effort. Forks keep the session's model and effort. Auto mode still checks what these subagents do, but not their start.
 - **Worktrees (script).** [`claude-code/worktree-hook.sh`](./claude-code/worktree-hook.sh) puts `--worktree`, subagent, and background session worktrees under `~/.worktrees` with [`git wt`](../README.md#git), and removes clean, merged subagent worktrees when a session ends, but not on `/clear`. It copies the ignored paths `.worktreeinclude` lists; name an ignored directory, not a file inside one.
-- **Manager hook (script).** After compaction or a resume, [`role-hook.py`](./skills/productivity/manager/scripts/role-hook.py) reminds a conversation running the [manager](./skills/productivity/manager/SKILL.md) skill of its role. Other conversations get nothing.
+- **Manager hook (script).** In a [manager's](#hq) thread, [`role-hook.py`](./skills/productivity/manager/scripts/role-hook.py) adds what changed, what is open and your rules to each message you send, and all of it again after compaction. Other conversations get nothing.
 
 ### Two accounts
 
@@ -109,7 +109,7 @@ On macOS the file also gets the ChatGPT app's `[desktop]` settings **(script)**.
 
 **Subagents (script).** [`codex/subagent-hook.sh`](./codex/subagent-hook.sh), added to `~/.codex/hooks.json`, starts an Astra session's subagents on Sol at the session's effort, unless the agent names a model. Under any other model they keep that model. Codex runs it only after you trust it in `/hooks` (see [Manual steps](#manual-steps)).
 
-**Manager hook (script).** The same reminder as in [Claude Code](#settings), also added to `~/.codex/hooks.json`. It needs its own trust in `/hooks`.
+**Manager hook (script).** The same as in [Claude Code](#settings), added to `~/.codex/hooks.json` for two events. Each needs its own trust in `/hooks`.
 
 ## Antigravity
 
@@ -124,7 +124,7 @@ Google's [Antigravity](https://antigravity.google/) runs on your Google AI subsc
 - **Instructions and skills.** `agy` reads [`~/.gemini/AGENTS.md`](#user-level-instructions) and the skills in `~/.gemini/config/skills` (and `~/.agents/skills`).
 - **Sandbox (script).** On Ubuntu, AppArmor stops programs making the user namespaces `agy`'s sandbox needs, so without help auto mode is off and the [code review council's](./skills/engineering/code-review/references/council.md) Gemini member can't run. The script adds the profile `/etc/apparmor.d/antigravity-cli`, which lets `agy`'s binary alone make them.
 - **Reviewer hook (script).** [`antigravity/reviewer-hook.sh`](./antigravity/reviewer-hook.sh), added to `~/.gemini/config/hooks.json`, runs before every tool call and does nothing outside a council review. In the council's Gemini member, it keeps commands in `agy`'s sandbox and allows only reading files and running commands. Your own hooks stay.
-- **Manager hook (script).** The same reminder as in [Claude Code](#settings), given at the first chance after `agy` compacts. T3 Code's `agy` doesn't run your hooks, so the line in [`antigravity/GEMINI.md`](./antigravity/GEMINI.md), added to `~/.gemini/GEMINI.md`, tells every `agy` agent to check its role after compaction. Your own rules there stay.
+- **Managers (script).** T3 Code's `agy` doesn't run your hooks, so the line in [`antigravity/GEMINI.md`](./antigravity/GEMINI.md), added to `~/.gemini/GEMINI.md`, tells an `agy` agent that is a [manager](#hq) to ask `hq` for what changed. Your own rules there stay.
 
 ### Logins
 
@@ -153,6 +153,7 @@ Merged into `~/.t3/userdata/settings.json` and `client-settings.json` **(script)
 - T3 Code has no setting for each provider's default model. A new **Codex** thread starts on T3 Code's own default, so pick GPT-6.2 Sol at high effort once and T3 Code remembers it. A new **Antigravity** thread starts on `agy`'s default model, which is Gemini Neon at high effort.
 - A **Claude Backup** provider runs Claude Code on the backup account's `~/.claude-backup`, beside T3 Code's own **Claude**, which uses `~/.claude`. `claude-use` picks which one new threads use; see [Two accounts](#two-accounts).
 - The **Antigravity** provider is on, unless you turn it off. T3 Code runs `agy` in a profile of its own, linking your `~/.gemini/AGENTS.md`, `~/.gemini/GEMINI.md`, and `~/.gemini/config/skills` into it, and signs in to Antigravity in **Settings**, apart from `agy`. Its agents get [`agy`'s permissions](#settings-2).
+- On Ubuntu, every thread gets [hq](#hq)'s tools, unless you turn them off in **Settings**.
 - Worktree setup actions that existed when the script ran block the agent; a later one needs `"async": false`.
 - T3 removes its worktrees 30 days after last activity, 15 after settling, after merge, or when their last thread is deleted, skipping ones in use or with uncommitted or untracked files. Ignored files such as `.env` go too, unless **Settings → Storage → Keep worktrees with local changes** is **Any local files**.
 - Projects auto-pull, threads settle after 10 idle days, and PRs squash-merge with agent credits removed, concise titles, and bullet-point descriptions.
@@ -164,6 +165,26 @@ T3 starts each new worktree from origin's tip. It fetches the base branch first,
 Auto-pull fast-forwards a project's main checkout only while it's on the default branch with an upstream, and has no changed or untracked files and no local commits. Otherwise T3 skips the pull without saying so.
 
 `--status` reports a setting or project override that turns either off, and how to turn it back on.
+
+## hq
+
+Runs the agents of your managers, on Ubuntu **(script)**. A manager is a T3 Code thread you talk to about one area of a project. It plans with you, sends agents to do the work, and comes back when it needs you or when something is done. [Try it](./skills/EXAMPLES.md#a-manager-for-one-area).
+
+- **Managers.** Type `/manager camera` in a T3 Code thread on the desktop. The thread is renamed and pinned, and the panel opens beside it. Use one per area, and as many as you like. `/manager off` turns it off and keeps its rules and notes. `/manager delete` deletes everything of its own after asking you once, and never merged code. In any other thread, say "give this to the camera manager".
+- **Work.** One agent builds and tests a change, and a model of another company reviews it. Bugs go back to an agent, for at most three rounds. `hq` then merges the ticket into the development branch, or opens a pull request. After 2 hours or 20 finished requests, one agent runs all of the project's tests while another reads what merged as a whole. Where merging deploys, all tests run first and the manager asks you.
+- **Panel.** `https://<machine>.<tailnet>.ts.net:8444`, on any device on the tailnet, and never on the internet. It is only for looking, so it has no password.
+- **Rules.** Say "from now on, never touch the old camera" in a manager's thread. It answers "Saved as a rule: …", and gets your words again with every message. A rule for every thread belongs in `AGENTS.md`.
+- **Models.** [`hq/models.json`](./hq/hq/models.json) says which model does which job, best first. At most 16 agents work for one manager.
+- **Sign-in.** `hq` works in T3 Code with the permissions of an Auto thread, so set a manager's thread to **Auto**, not full access. The sign-in lasts 30 days. Your phone gets an [alert](../README.md#notifications) 5 days before it ends; then run `hq sign-in`.
+- **Your folders.** `hq` works in a copy of its own of each project, in `~/.local/share/hq/projects`. It fetches from `origin` and pushes there, and touches nothing of yours.
+- **Service.** `systemctl --user status hq`; `journalctl --user -u hq` has its log. Your phone gets an alert when it stops.
+- **Backups.** Its records are in `~/.local/share/hq/hq.db`. A checked copy is made in `backups` there each night, and the last two are kept. To go back to one:
+
+  ```sh
+  systemctl --user stop hq
+  hq restore ~/.local/share/hq/backups/<file>
+  systemctl --user start hq
+  ```
 
 ## Privacy
 
@@ -217,7 +238,7 @@ One T3 Code server runs as a service, so the laptop and phone share it. Never st
    - Run `codex login`.
    - Run `agy login`. The Antigravity app shares its login.
    - In T3 Code's **Settings**, sign in to Antigravity. T3 Code keeps this login apart from `agy`'s.
-2. **Codex hooks.** In Codex, run `/hooks` and trust the `PreToolUse` hook `~/.codex/hooks/subagent-hook.sh` and the `SessionStart` hook that runs the manager skill's `role-hook.py`. See [Settings](#settings-1).
+2. **Codex hooks.** In Codex, run `/hooks` and trust the `PreToolUse` hook `~/.codex/hooks/subagent-hook.sh` and the `SessionStart` and `UserPromptSubmit` hooks that run the manager skill's `role-hook.py`. See [Settings](#settings-1).
 3. **Notifications.** In **System Settings → Notifications**, allow notifications with the **Persistent** style for:
    - Claude and T3 Code. `manual-steps` opens the ones it can tell aren't set.
    - Any terminal other than Ghostty.
@@ -236,7 +257,7 @@ Over SSH, logins print a link to open on the laptop.
 1. **Sudo work.** If setup ran without a terminal, run `bash setup.sh claude-desktop codex antigravity t3-code` from one.
 2. **Claude Code.** `claude-main auth login`, then `claude-backup auth login`, signing in with the backup account.
 3. **Codex.** Turn on device code login in ChatGPT's **Settings → Security**, then `codex login --device-auth`.
-4. **Codex hooks.** In Codex, run `/hooks` and trust the `PreToolUse` hook `~/.codex/hooks/subagent-hook.sh` and the `SessionStart` hook that runs the manager skill's `role-hook.py`. See [Settings](#settings-1).
+4. **Codex hooks.** In Codex, run `/hooks` and trust the `PreToolUse` hook `~/.codex/hooks/subagent-hook.sh` and the `SessionStart` and `UserPromptSubmit` hooks that run the manager skill's `role-hook.py`. See [Settings](#settings-1).
 5. **Antigravity.** Over SSH, run `agy login`, open the link on the laptop, and paste the code it shows.
 6. **Claude in Chrome.** At the desktop, see [Browser (Claude in Chrome)](#browser-claude-in-chrome).
 7. **T3 Code.** Connect to the [service](#t3-code-on-ubuntu):

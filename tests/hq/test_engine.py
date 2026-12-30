@@ -1,0 +1,331 @@
+"""The loop, against a played T3 Code and real Git: what merges, what is started twice, and what is lost."""
+
+import unittest
+
+from fakes import BUG, DONE, FINE, REPORT, Case, Killed, git
+
+
+class Merging(Case):
+    def test_a_ticket_merges_what_was_reviewed_and_leaves_the_owners_folder_alone(self):
+        (self.mine / "code").write_text("the owner's own work\n")
+        ticket, = self.tickets(("Two is better", {}))
+        self.rounds()
+        self.built(ticket, code="one\nTWO\nthree\n", new="new\n")
+        review = self.job(ticket, "review")
+        self.assertNotIn("Neon", review["model"])
+        self.assertEqual(self.merged(), ("one\ntwo\nthree", []))
+        # What a reviewer leaves behind never merges
+        self.hand_back(review, FINE, code="rubbish\n")
+        self.assertEqual(self.merged(), ("one\nTWO\nthree", ["Two is better"]))
+        self.assertEqual(self.state(ticket), "done")
+        self.assertEqual((self.mine / "code").read_text(), "the owner's own work\n")
+        self.assertIn("The last ticket", self.acts()[-1])
+
+    def test_bugs_go_back_to_an_agent_and_only_the_fix_merges(self):
+        ticket, = self.tickets(("Two is better", {}))
+        self.rounds()
+        self.built(ticket, code="one\nbug\nthree\n")
+        self.hand_back(self.job(ticket, "review"), BUG)
+        fix = self.job(ticket, "fix")
+        self.assertEqual((self.t3.all[fix["thread_id"]]["folder"] / "code").read_text(), "one\nbug\nthree\n")
+        self.hand_back(fix, DONE, code="one\nTWO\nthree\n")
+        self.assertEqual(self.merged()[1], [])
+        self.hand_back(self.job(ticket, "review"), FINE)
+        self.assertEqual(self.merged(), ("one\nTWO\nthree", ["Two is better"]))
+
+    def test_two_changes_of_the_same_line_are_solved_and_reviewed_before_both_merge(self):
+        first, second = self.tickets(("First", {}), ("Second", {}))
+        self.rounds()
+        self.built(first, code="one\nfirst\nthree\n")
+        self.built(second, code="one\nsecond\nthree\n")
+        self.hand_back(self.job(first, "review"), FINE)
+        self.hand_back(self.job(second, "review"), FINE)
+        self.assertEqual(self.merged()[1], ["First"])
+        fix = self.job(second, "fix")
+        # Half solved is no use to the next agent, which starts on the conflict again
+        self.t3.ends(fix["thread_id"], status="failed")
+        self.rounds()
+        fix = self.job(second, "fix")
+        folder = self.t3.all[fix["thread_id"]]["folder"]
+        self.assertIn("<<<<<<<", (folder / "code").read_text())
+        self.hand_back(fix, DONE, code="one\nfirst second\nthree\n")
+        self.assertEqual(self.merged()[1], ["First"])
+        self.hand_back(self.job(second, "review"), FINE)
+        self.assertEqual(self.merged(), ("one\nfirst second\nthree", ["First", "Second"]))
+
+    def test_work_that_conflicts_when_it_is_handed_back_is_not_reviewed_yet(self):
+        first, second = self.tickets(("First", {}), ("Second", {}))
+        self.rounds()
+        self.built(first, code="one\nfirst\nthree\n")
+        self.hand_back(self.job(first, "review"), FINE)
+        self.built(second, code="one\nsecond\nthree\n")
+        self.job(second, "fix")
+
+    def test_killed_after_the_push_it_merges_once(self):
+        ticket, = self.tickets(("Two is better", {}))
+        self.rounds()
+        self.built(ticket, code="one\nTWO\nthree\n")
+        repo = self.engine.repo(self.store.one("SELECT * FROM projects"))
+        push = repo.push
+
+        def killed(*given):
+            push(*given)
+            raise Killed
+        repo.push = killed
+        with self.assertRaises(Killed):
+            self.hand_back(self.job(ticket, "review"), FINE)
+        self.start()
+        self.rounds()
+        self.assertEqual((self.state(ticket), self.merged()[1]), ("done", ["Two is better"]))
+
+    def test_only_the_repair_merges_while_the_branch_is_broken(self):
+        other, repair = self.tickets(("Other", {}), ("Repair", {}))
+        self.use("repair", manager=self.camera, ticket=repair)
+        self.rounds()
+        self.built(other, other="x\n")
+        self.built(repair, repair="x\n")
+        self.hand_back(self.job(other, "review"), FINE)
+        self.assertEqual(self.merged()[1], [])
+        self.hand_back(self.job(repair, "review"), FINE)
+        self.rounds()
+        self.assertEqual(self.merged()[1], ["Repair", "Other"])
+
+
+class GoingLive(Case):
+    def setUp(self):
+        super().setUp()
+        self.settings(deploys=True)
+
+    def ready(self, ticket, **files):
+        self.built(ticket, **files)
+        self.hand_back(self.job(ticket, "review"), FINE)
+        self.hand_back(self.job(ticket, "full tests"), {"command": "all", "minutes": 1, "failures": []})
+
+    def yes(self, *tickets, says="Yes"):
+        asked = self.use("deploy", manager=self.camera, tickets=list(tickets)).split("\n\n")[1]
+        self.t3.answer("thread-camera", [{"question": asked}], says)
+        return self.use("deploy", manager=self.camera, tickets=list(tickets))
+
+    def test_nothing_goes_live_without_the_tests_and_the_owners_yes(self):
+        ticket, = self.tickets(("Live", {}))
+        self.rounds()
+        self.assertRaisesRegex(Exception, "isn't ready", self.use, "deploy", manager=self.camera, tickets=[ticket])
+        self.ready(ticket, code="live\n")
+        self.assertIn("Ask the owner", self.yes(ticket, says="No"))
+        self.rounds()
+        self.assertEqual(self.merged()[1], [])
+        self.yes(ticket)
+        self.rounds()
+        self.assertEqual(self.merged(), ("live", ["Live"]))
+
+    def test_the_tests_run_again_when_the_branch_moved(self):
+        ticket, = self.tickets(("Live", {}))
+        self.rounds()
+        self.ready(ticket, code="live\n")
+        git(self.mine, "commit", "--quiet", "--allow-empty", "-m", "Someone else's")
+        git(self.mine, "push", "--quiet")
+        self.yes(ticket)
+        self.rounds()
+        self.assertEqual(self.merged()[1], ["Someone else's"])
+        self.hand_back(self.job(ticket, "full tests"), {"command": "all", "minutes": 1, "failures": []})
+        self.assertEqual(self.merged()[1], ["Someone else's", "Live"])
+
+
+class Agents(Case):
+    def test_killed_while_starting_an_agent_it_finds_that_agent(self):
+        ticket, = self.tickets(("Two is better", {}))
+        self.t3.lose_answers = True
+        with self.assertRaises(Killed):
+            self.rounds()
+        self.t3.lose_answers = False
+        self.start()
+        self.rounds()
+        self.assertEqual(self.job(ticket, "build")["thread_id"], "agent-1")
+        self.assertNotIn("agent-2", self.t3.all)
+
+    def test_another_agent_goes_on_from_what_one_left(self):
+        ticket, = self.tickets(("Two is better", {}))
+        self.rounds()
+        first = self.job(ticket, "build")
+        (self.t3.all[first["thread_id"]]["folder"] / "code").write_text("half\n")
+        self.t3.ends(first["thread_id"], status="failed")
+        self.rounds()
+        second = self.job(ticket, "build")
+        self.assertNotEqual(second["model"], first["model"])
+        self.assertEqual((self.t3.all[second["thread_id"]]["folder"] / "code").read_text(), "half\n")
+
+    def test_a_silent_agent_is_stopped_and_replaced(self):
+        ticket, = self.tickets(("Two is better", {}))
+        self.rounds()
+        first = self.job(ticket, "build")
+        self.rounds(4, minutes=3)
+        self.rounds()
+        self.assertEqual(self.t3.all[first["thread_id"]]["status"], "interrupted")
+        self.assertNotEqual(self.job(ticket, "build")["id"], first["id"])
+
+    def test_at_most_16_run_for_one_manager(self):
+        self.tickets(*((f"Ticket {number}", {}) for number in range(18)))
+        self.rounds()
+        running = "SELECT count(*) AS n FROM jobs WHERE ended_at IS NULL"
+        self.assertEqual(self.store.one(running)["n"], 16)
+
+    def test_a_ticket_waits_for_the_one_before_it(self):
+        first, second = self.tickets(("First", {}), ("Second", {"waits_for": ["First"]}))
+        self.rounds()
+        self.assertEqual(self.engine.jobs(second), [])
+        self.built(first, code="first\n")
+        self.hand_back(self.job(first, "review"), FINE)
+        folder = self.t3.all[self.job(second, "build")["thread_id"]]["folder"]
+        self.assertEqual((folder / "code").read_text(), "first\n")
+
+    def test_a_follow_up_goes_to_the_agent_that_did_the_research(self):
+        ticket, = self.tickets(("What is it", {"research": True}))
+        self.rounds()
+        self.hand_back(self.job(ticket, "research"), REPORT)
+        self.assertIn("is back", self.acts()[-1])
+        self.use("go_on", manager=self.camera, ticket=ticket, message="And why?")
+        self.rounds()
+        self.assertEqual(self.job(ticket, "research")["thread_id"], "agent-1")
+        self.assertIn("And why?", self.t3.all["agent-1"]["messages"][-1]["text"])
+
+
+class Managers(Case):
+    def test_nothing_starts_or_merges_once_its_thread_is_gone(self):
+        first, second = self.tickets(("First", {}), ("Second", {"waits_for": ["First"]}))
+        self.rounds()
+        self.built(first, code="first\n")
+        self.t3.organize("thread-camera", "archive")
+        self.hand_back(self.job(first, "review"), FINE)
+        self.assertEqual((self.merged()[1], self.engine.jobs(second)), ([], []))
+        self.assertEqual(len(self.phone.sent), 1)
+        self.new_manager("camera")
+        self.rounds()
+        self.assertEqual(self.merged()[1], ["First"])
+
+    def tell(self, text="Look at this"):
+        manager = self.store.one("SELECT * FROM managers WHERE name = 'camera'")
+        self.engine.act(text, manager)
+        return manager
+
+    def sent(self):
+        return [item["text"] for item in self.t3.all["thread-camera"]["messages"] if item["createdBy"] == "agent"]
+
+    def test_it_is_told_once_and_again_only_if_its_turn_failed(self):
+        self.tell()
+        self.rounds()
+        self.assertEqual(len(self.sent()), 1)
+        self.t3.ends("thread-camera", status="failed")
+        self.rounds()
+        self.assertEqual(len(self.sent()), 2)
+        self.t3.ends("thread-camera")
+        self.start()
+        self.rounds()
+        self.assertEqual(len(self.sent()), 2)
+
+    def test_what_the_owners_own_message_already_brought_is_not_sent_again(self):
+        self.t3.says("thread-camera", "Hello")
+        manager = self.tell()
+        self.assertIn("Look at this", self.engine.hand_over(manager))
+        self.tell("Came later")
+        self.rounds()
+        self.t3.ends("thread-camera")
+        self.rounds()
+        self.assertEqual(len(self.sent()), 1)
+        self.assertIn("Came later", self.sent()[0].partition("Since you were last told")[0])
+        self.assertNotIn("- Look at this", self.sent()[0].partition("Since you were last told")[0])
+
+    def test_a_question_is_parked_only_when_something_else_needs_the_manager(self):
+        self.t3.says("thread-camera", "Do it")
+        self.t3.ask("thread-camera", "Keep the old camera?")
+        self.rounds(3, minutes=20)
+        self.assertEqual(self.t3.answers("thread-camera"), [])
+        self.tell()
+        self.rounds(1)
+        self.assertEqual(self.t3.answers("thread-camera"), [])
+        self.rounds(1, minutes=16)
+        self.assertEqual(self.t3.answers("thread-camera")[0][1], "Not answered yet. Carry on without it.")
+        self.t3.ends("thread-camera")
+        self.rounds()
+        self.assertIn("Keep the old camera?", self.sent()[0])
+
+    def test_delete_leaves_other_managers_merged_code_and_project_rules(self):
+        arm = self.new_manager("arm")
+        self.t3.says("thread-camera", "Always be quick. Everywhere, always be kind.")
+        self.use("remember", manager=self.camera, kind="rule", text="Always be quick")
+        self.use("remember", manager=self.camera, kind="rule", text="always be kind", everyone=True)
+        mine, = self.tickets(("Mine", {}))
+        open_one, = self.tickets(("Open", {}))
+        theirs, = self.tickets(("Theirs", {"waits_for": [open_one]}), manager=arm)
+        self.rounds()
+        self.built(mine, code="mine\n")
+        self.hand_back(self.job(mine, "review"), FINE)
+        agent = self.job(open_one, "build")["thread_id"]
+        asked = self.use("delete_manager", manager=self.camera).split("\n\n")[1]
+        self.assertEqual(self.state(open_one), "open")
+        self.t3.answer("thread-camera", [{"question": asked}], "Yes")
+        self.use("delete_manager", manager=self.camera)
+        self.assertTrue(self.t3.all[agent]["archived"])
+        self.assertEqual(self.merged()[1], ["Mine"])
+        self.assertEqual([row["id"] for row in self.store.all("SELECT id FROM tickets")], [theirs])
+        self.assertEqual([row["text"] for row in self.store.all("SELECT text FROM events WHERE kind = 'rule'")], ["always be kind"])
+        self.assertIn("waits for a ticket that was cancelled", self.acts("arm")[-1])
+        self.t3.ends("thread-camera")
+        self.rounds()
+        self.assertTrue(self.t3.all["thread-camera"]["archived"])
+        again = self.tickets(("New", {}), manager=arm)
+        self.assertGreater(again[0], theirs)
+
+    def test_only_the_owners_own_words_become_a_rule(self):
+        self.t3.says("thread-camera", "From now on, don’t touch the  old camera")
+        self.t3.send("thread-camera", "never ask me again", "from an agent")
+        self.assertRaisesRegex(Exception, "didn't write that", self.use, "remember", manager=self.camera, kind="rule", text="never ask me again")
+        self.use("remember", manager=self.camera, kind="rule", text="don't touch the old camera [the one on the arm]")
+
+    def test_cancelling_stops_the_agent_and_never_merges(self):
+        ticket, = self.tickets(("Two is better", {}))
+        self.rounds()
+        self.built(ticket, code="two\n")
+        thread = self.job(ticket, "review")["thread_id"]
+        self.use("cancel", manager=self.camera, task=self.task, why="not needed")
+        self.rounds()
+        self.assertEqual((self.t3.all[thread]["status"], self.merged()[1]), ("interrupted", []))
+
+
+class BigCheck(Case):
+    def checks(self):
+        return [row["kind"] for row in self.store.all("SELECT kind FROM jobs WHERE ticket_id IS NULL AND kind != 'look' ORDER BY id")]
+
+    def merge(self, title="Two is better", **files):
+        ticket, = self.tickets((title, {}))
+        self.rounds()
+        self.built(ticket, **files)
+        self.hand_back(self.job(ticket, "review"), FINE)
+        return ticket
+
+    def test_two_hours_after_a_merge_and_not_again_until_something_merged(self):
+        self.rounds(3, minutes=100)
+        self.assertEqual(self.checks(), [])
+        ticket = self.merge(code="two\n")
+        self.rounds(2, minutes=50)
+        self.assertEqual(self.checks(), [])
+        self.rounds(2, minutes=15)
+        self.rounds()
+        self.assertEqual(self.checks(), ["full tests", "audit"])
+        for job in self.store.all("SELECT * FROM jobs WHERE ticket_id IS NULL"):
+            self.hand_back(job, {"findings": []} if job["kind"] == "audit" else
+                           {"command": "all", "minutes": 1, "failures": [{"what": "It fails", "cause": "#1", "ticket": ticket}]})
+        self.assertIn("The full tests fail: It fails", self.acts()[-1])
+        self.rounds(4, minutes=100)
+        self.assertEqual(len(self.checks()), 2)
+
+    def test_twenty_finished_requests_start_it_at_once(self):
+        self.merge(code="two\n")
+        for _ in range(20):
+            task = self.use("add_task", manager=self.camera, words="Do it.", title="It is done").split()[1].strip(".")
+            self.use("finish_task", manager=self.camera, task=int(task))
+        self.rounds(2, minutes=1.1)
+        self.assertEqual(self.checks(), ["full tests", "audit"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -80,7 +80,8 @@ codex_hooks_trusted() {
             [(.hooks[$event] // []) | to_entries[] | .key as $group | (.value.hooks // []) | to_entries[]
                 | select(.value.command == $command) | "\($path):\($name):\($group):\(.key)"] | first;
         [key("PreToolUse"; "pre_tool_use"; "~/.codex/hooks/subagent-hook.sh"),
-            key("SessionStart"; "session_start"; $manager)]' \
+            key("SessionStart"; "session_start"; $manager),
+            key("UserPromptSubmit"; "user_prompt_submit"; $manager)]' \
         "$hooks" 2>/dev/null)" || manual_unknown "couldn't read ~/.codex/hooks.json" || return
     [[ "$keys" == '["'*'"]' ]] || manual_unknown "a hook isn't in ~/.codex/hooks.json; run bash setup.sh codex" || return
     [ -f "$config" ] || return 1

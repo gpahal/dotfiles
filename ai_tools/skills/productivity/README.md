@@ -2,7 +2,7 @@
 
 ## User-invoked
 
-- **[manager](./manager/SKILL.md)** Coordinate background work from this conversation until switched off.
+- **[manager](./manager/SKILL.md)** Make this thread the lasting manager of one area of its project.
 
 ## Model-invoked
 

@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Install Claude Code and set both accounts' settings, status line, hooks, and instructions.
 # The subagent hook starts a Fable lead's subagents on Opus, and every lead's at its own effort. The
-# manager hook reminds a conversation running the manager skill of its role after compaction.
+# manager hook gives a manager's thread hq's hand-over with each message and after compaction.
 #
 # The main account uses Claude Code's default home, ~/.claude, and the backup account ~/.claude-backup,
 # which gets the same settings and instructions. Each also trusts ~/Dev and its git repos
@@ -400,8 +400,9 @@ claude_code_settings() {
         settings+='| remove_hook("PreToolUse"; "'"$hook"'")
             | remove_hook("PostModelSwitch"; "'"$hook"'")'
     fi
-    # No matcher: compaction and resume are the sources that matter, and the hook is silent on others
-    settings+='| .hooks.SessionStart |= add_hook("'"$MANAGER_HOOK_COMMAND"'"; 10)'
+    # No matcher: compaction is the source that matters, and the hook is silent on others
+    settings+='| .hooks.SessionStart |= add_hook("'"$MANAGER_HOOK_COMMAND"'"; 10)
+        | .hooks.UserPromptSubmit |= add_hook("'"$MANAGER_HOOK_COMMAND"'"; 10)'
     printf '%s\n' "$settings"
 }
 

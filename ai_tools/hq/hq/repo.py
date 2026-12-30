@@ -19,6 +19,10 @@ class Failed(Exception):
     """Git's own words, for the manager."""
 
 
+class Refused(Failed):
+    """Git or the host said no to this very change, so trying again won't help."""
+
+
 def git(*words, folder, check=True, seconds=SECONDS):
     env = os.environ | {"GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C", "GIT_EDITOR": "true"}
     # The shell's or a hook's own repo must not win over the folder
@@ -55,6 +59,8 @@ class Repo:
 
     def clone(self):
         if (self.code / ".git").exists():
+            if self.git("remote", "get-url", "origin") != self.url:
+                raise Failed(f"{self.code} is a clone of another repo than {self.url}")
             return
         partial = self.folder / "cloning"
         shutil.rmtree(partial, ignore_errors=True)
@@ -170,31 +176,41 @@ class Repo:
         if done.returncode:
             files = self.git("diff", "--name-only", "--diff-filter=U", folder=folder).splitlines()
             if not files:
-                raise Failed((done.stderr or done.stdout).strip()[-1500:])
+                raise Refused((done.stderr or done.stdout).strip()[-1500:])
             return None, files
         if self.git("diff", "--cached", "--quiet", folder=folder, check=False).returncode == 0:
             return None, []
         # With the owner's own settings, since this one is published: signed if they sign
-        self.git("commit", "--quiet", "-m", message, folder=folder)
+        try:
+            self.git("commit", "--quiet", "-m", message, folder=folder)
+        except Failed as error:
+            raise Refused(f"the commit wasn't made: {error}") from None
         made = self.git("rev-parse", "HEAD", folder=folder)
         self.git("update-ref", f"{SAVED}/{job}", made)
         return made, []
 
-    def push(self, commit, branch):
-        """Whether the branch took the commit. False when it had moved, which is no failure."""
-        done = self.git("push", "origin", f"{commit}:refs/heads/{branch}", check=False)
+    def push(self, commit, branch, *options):
+        """Whether the branch took the commit. False when it had moved, which is no failure.
+
+        Refused means that the host said no. Anything else leaves open whether the push arrived, so
+        the caller looks again later.
+        """
+        done = self.git("push", *options, "origin", f"{commit}:refs/heads/{branch}", check=False)
         if done.returncode == 0:
-            self.fetch()
             return True
         words = (done.stderr or done.stdout).strip()
-        if "[rejected]" in words and ("fetch first" in words or "non-fast-forward" in words):
-            self.fetch()
+        if "[rejected]" in words:
             return False
+        if "[remote rejected]" in words:
+            raise Refused(words[-1500:])
         raise Failed(words[-1500:])
 
-    def push_ticket_branch(self, commit, branch):
-        """A pull request's own branch, which only hq writes."""
-        self.git("push", "--force", "origin", f"{commit}:refs/heads/{branch}")
+    def push_ticket_branch(self, commit, branch, ours):
+        """A pull request's own branch. False when someone else pushed to it, and then it stays as it is."""
+        there = self.git("ls-remote", "origin", f"refs/heads/{branch}").partition("\t")[0]
+        if there and there not in ours:
+            return False
+        return self.push(commit, branch, f"--force-with-lease=refs/heads/{branch}:{there}")
 
     def forget(self, jobs):
         for job in jobs:

@@ -3,6 +3,7 @@
 They only write down what the manager decided. The engine then does it, within seconds.
 """
 
+import contextlib
 import json
 import re
 
@@ -28,8 +29,10 @@ WORDS = about(TEXT, "The owner's exact words")
 TOOLS = {}
 
 
-def tool(description, optional=(), **fields):
+def tool(description, optional=(), reads=False, **fields):
+    """reads: it changes nothing, or takes the lock itself. Any other waits until the loop's round is over."""
     def add(function):
+        function.reads = reads
         TOOLS[function.__name__] = (function, {
             "name": function.__name__, "description": description,
             "inputSchema": {"type": "object", "properties": fields, "additionalProperties": False,
@@ -52,6 +55,10 @@ def plain(value):
     return " ".join(value.replace("’", "'").replace("‘", "'").replace("“", '"').replace("”", '"').split()).casefold()
 
 
+def as_text(answer):
+    return answer if isinstance(answer, str) else ", ".join(map(str, answer or []))
+
+
 class Tools:
     def __init__(self, engine):
         self.engine, self.store, self.t3 = engine, engine.store, engine.t3
@@ -71,7 +78,8 @@ class Tools:
         for field, value in given.items():
             if value is not None and not isinstance(value, kinds[schema["properties"][field]["type"]]):
                 raise Refused(f"{field} should be of type {schema['properties'][field]['type']}.")
-        said = function(self, **given)
+        with contextlib.nullcontext() if function.reads else self.engine.lock:
+            said = function(self, **given)
         self.engine.wake.set()
         return said
 
@@ -111,19 +119,22 @@ class Tools:
         return self.store.get("projects", manager["project_id"])
 
     def owner_said(self, manager, words):
-        """The owner's words count only as they wrote them, in this manager's thread."""
-        wanted = plain(words)
+        """The owner's words count only as they wrote them, in one message or answer in this manager's thread."""
+        parts = [part for part in (plain(part).strip(" .,\"'") for part in re.split(r"\[[^\]]*\]", words)) if part]
+        wanted = re.compile(".*".join(map(re.escape, parts)))
         found = self.t3.thread(manager["thread_id"], limit=100, longest=20000) or {"items": []}
-        if not any(item["type"] == "user_message" and item["createdBy"] == "user" and wanted in plain(item["text"])
-                   for item in found["items"]):
-            answers = [answer for _, answer in self.t3.answers(manager["thread_id"]) if answer and answer != engines.NOT_ANSWERED]
-            if not any(wanted in plain(answer if isinstance(answer, str) else json.dumps(answer, ensure_ascii=False)) for answer in answers):
-                raise Refused("The owner didn't write that here. Quote their exact words, with anything you add in [brackets].")
+        said = [item["text"] for item in found["items"] if item["type"] == "user_message" and item["createdBy"] == "user"]
+        said += [as_text(answer) for _, answer, _ in self.t3.answers(manager["thread_id"]) if answer and answer != engines.NOT_ANSWERED]
+        if not parts or not any(wanted.search(plain(words)) for words in said):
+            raise Refused("The owner didn't write that here. Quote their exact words, with anything you add in [brackets].")
 
     def answered(self, manager, question):
-        """Whether the owner chose Yes for exactly this question. The newest answer counts."""
-        said = [answer for asked, answer in self.t3.answers(manager["thread_id"]) if plain(asked) == plain(question)]
-        return bool(said) and (said[-1] if isinstance(said[-1], str) else " ".join(map(str, said[-1] or []))).startswith("Yes")
+        """Whether the owner chose Yes for exactly this question. The newest answer counts, and a yes with a condition doesn't."""
+        said = [(as_text(answer), options) for asked, answer, options in self.t3.answers(manager["thread_id"]) if plain(asked) == plain(question)]
+        if not said:
+            return False
+        answer, options = said[-1]
+        return plain(answer).strip(".!") == "yes" or answer.startswith("Yes") and answer in options
 
     @staticmethod
     def ask(question):
@@ -183,11 +194,11 @@ class Tools:
         return "\n".join(lines) + "\n\n" + said
 
     @tool("The hand-over that comes with each message. Call it when a message came without one, and with full after your chat was shortened.",
-          ("full",), manager=MANAGER, full=about(YES_NO, "The longer one, with everything open"))
+          ("full",), reads=True, manager=MANAGER, full=about(YES_NO, "The longer one, with everything open"))
     def hand_over(self, manager, full=False):
         return self.engine.hand_over(self.manager(manager), full=bool(full))
 
-    @tool("Everything that happened in the last hours, for /catch-up.", manager=MANAGER, hours=NUMBER)
+    @tool("Everything that happened in the last hours, for /catch-up.", reads=True, manager=MANAGER, hours=NUMBER)
     def catch_up(self, manager, hours):
         manager = self.manager(manager)
         since = self.store.now() - max(1, min(hours, 24 * 14)) * 3600
@@ -232,7 +243,7 @@ class Tools:
         self.engine.delete(project, found)
         return "It is deleted. You are no longer a manager. Close the panel, and tell the owner that archived threads stay in Settings, Archive, until they delete them."
 
-    @tool("Say how this project works. The first call gives the question for the owner.", manager=MANAGER,
+    @tool("Say how this project works. The first call gives the question for the owner.", reads=True, manager=MANAGER,
           branch=about(TEXT, "The development branch, which agents start from and merge to"),
           merge=about(TEXT, "'direct', or 'pull request' if a person or the host has to merge"),
           deploys=about(YES_NO, "Whether merging to that branch puts it live"))
@@ -254,7 +265,11 @@ class Tools:
         question = f"For {project['name']}: work goes to the branch {branch}, {way}, and {live}. Is that right?"
         if not self.answered(found, question):
             return self.ask(question)
-        self.store.change("projects", project["id"], settings=json.dumps({"branch": branch, "merge": merge, "deploys": deploys}))
+        with self.engine.lock:
+            if self.store.one("SELECT 1 FROM jobs WHERE project_id = ? AND ended_at IS NULL AND (kind = 'merge' OR kind = 'full tests' AND ticket_id IS NOT NULL)",
+                              project["id"]):
+                raise Refused("A ticket is being merged, or its pull request is open. Call this again once that is over.")
+            self.store.change("projects", project["id"], settings=json.dumps({"branch": branch, "merge": merge, "deploys": deploys}))
         return ("Saved. If AGENTS.md doesn't say this yet, make adding it your first ticket: a short section with the development branch, how work "
                 "is merged, and whether merging deploys.")
 
@@ -291,9 +306,7 @@ class Tools:
         if kind not in ("rule", "note"):
             raise Refused("kind is 'rule' or 'note'.")
         if kind == "rule":
-            for part in re.split(r"\[[^\]]*\]", text):
-                if part.strip(" .,\"'"):
-                    self.owner_said(found, part.strip(" .,\"'"))
+            self.owner_said(found, text)
         number = self.store.event(kind, text, found["project_id"], None if everyone else found["id"])
         return f"Saved as {kind} {number}." + (f" Tell the owner: \"Saved as a rule: {text}\"" if kind == "rule" else "")
 
@@ -385,7 +398,7 @@ class Tools:
             raise Refused(f"#{number} was cancelled, so nothing can wait for it.")
         return int(number)
 
-    @tool("Read a ticket with all its jobs, results and pictures.", manager=MANAGER, ticket=NUMBER)
+    @tool("Read a ticket with all its jobs, results and pictures.", reads=True, manager=MANAGER, ticket=NUMBER)
     def read_ticket(self, manager, ticket):
         row = self.ticket(self.manager(manager), ticket)
         now = self.store.now()
@@ -462,12 +475,11 @@ class Tools:
     def replace_agent(self, manager, ticket, why):
         found = self.manager(manager)
         self.ticket(found, ticket)
-        with self.engine.lock:
-            running = [job for job in self.engine.jobs(ticket) if not job["ended_at"] and job["kind"] != "merge"]
-            if not running:
-                raise Refused(f"No agent works on #{ticket} now.")
-            for job in running:
-                self.engine.end(self.project(found), job, f"the manager stopped it: {text_of(why, 'why', 300)}")
+        running = [job for job in self.engine.jobs(ticket) if not job["ended_at"] and job["kind"] != "merge"]
+        if not running:
+            raise Refused(f"No agent works on #{ticket} now.")
+        for job in running:
+            self.engine.end(self.project(found), job, f"the manager stopped it: {text_of(why, 'why', 300)}")
         return "Stopped. Another one starts."
 
     @tool("Cancel tickets, or a whole task with all of its tickets. Their agents stop. What is merged stays.", ("task", "tickets"), manager=MANAGER,
@@ -499,10 +511,11 @@ class Tools:
         if not rows:
             raise Refused("Name the tickets.")
         for row in rows:
-            if row["state"] != "open" or not self.store.one("SELECT 1 FROM events WHERE kind = 'act' AND ticket_id = ? AND text LIKE ?",
-                                                            row["id"], engines.GO_LIVE + "%"):
+            if row["state"] != "open" or not self.store.one(
+                    "SELECT 1 FROM events WHERE kind = 'act' AND ticket_id = ? AND instr(text, ?) = 1",
+                    row["id"], f"{engines.GO_LIVE}: {self.engine.live_name(row)}."):
                 raise Refused(f"#{row['id']} isn't ready to go live.")
-        question = "Put this live? " + "; ".join(f"#{row['id']} {row['title']}" for row in rows)
+        question = "Put this live? " + "; ".join(self.engine.live_name(row) for row in rows)
         if not self.answered(found, question):
             return self.ask(question)
         with self.store.write():
@@ -534,7 +547,7 @@ class Tools:
                         "Read that thread for the rest", found)
         return f"{manager} has it. Tell the owner."
 
-    @tool("All managers, with what they are doing.")
+    @tool("All managers, with what they are doing.", reads=True)
     def list_managers(self):
         lines = []
         for row in self.managers():

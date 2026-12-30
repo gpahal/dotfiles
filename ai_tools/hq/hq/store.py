@@ -58,10 +58,7 @@ def restore(path, backup):
         partial = path.with_name("restoring")
         shutil.copyfile(backup, partial)
         partial.chmod(0o600)
-        # Past the numbers given since the backup, which branches and folders are still named after
-        copy = sqlite3.connect(partial, isolation_level=None)
-        copy.execute("UPDATE sqlite_sequence SET seq = seq + 1000")
-        copy.close()
+        _skip_used_numbers(partial, path)
         # With its helper files, since SQLite would write an old one's changes into the restored copy
         old = [file for file in (path, *(path.with_name(path.name + end) for end in ("-wal", "-shm"))) if file.exists()]
         aside = None
@@ -74,6 +71,26 @@ def restore(path, backup):
         return aside
     finally:
         os.close(lock)
+
+
+def _skip_used_numbers(copy, replaced):
+    """Numbers given since the backup are still the names of folders, branches and threads."""
+    tables = ("projects", "managers", "tasks", "tickets", "jobs", "events")
+    restored = sqlite3.connect(copy, isolation_level=None)
+    used = dict(restored.execute("SELECT name, seq FROM sqlite_sequence"))
+    newest = {}
+    if replaced.exists():
+        try:
+            old = sqlite3.connect(f"{replaced.resolve().as_uri()}?mode=ro", uri=True)
+            newest = dict(old.execute("SELECT name, seq FROM sqlite_sequence"))
+            old.close()
+        except sqlite3.Error:
+            # Too damaged to say. More than two days bring
+            newest = {table: used.get(table, 0) + 10000 for table in tables}
+    for table in tables:
+        restored.execute("DELETE FROM sqlite_sequence WHERE name = ?", (table,))
+        restored.execute("INSERT INTO sqlite_sequence (name, seq) VALUES (?, ?)", (table, max(used.get(table, 0), newest.get(table, 0))))
+    restored.close()
 
 
 class Store:

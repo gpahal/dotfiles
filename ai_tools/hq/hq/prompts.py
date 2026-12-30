@@ -57,6 +57,7 @@ Run big commands, such as a build or a full test suite, through `heavy -- <comma
 As soon as you know what the work involves, write a line like `TIME LEFT: 12 min` with your honest guess, and again whenever it changes much."""
 
 BUILDER = """
+hq commits everything in this folder that Git doesn't ignore. Delete what doesn't belong in the change, such as caches and logs that your tests left.
 Before you hand back, test everything your change could affect, in the way you judge best. A fix needs a test that failed before it. Never weaken, skip or delete a test to make it pass.
 Make the smallest change that fully solves the task. Fix causes, not symptoms. If the ticket turns out to be wrong, or the cause is somewhere it tells you to leave alone, stop and hand back what you found."""
 

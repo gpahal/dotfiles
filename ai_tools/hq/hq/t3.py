@@ -217,21 +217,25 @@ class T3:
         return self.call("t3_thread_wait", threadId=thread, timeoutMs=1000, untilOutput=True).get("output")
 
     def organize(self, thread, action):
-        """pin, snooze, unsnooze or archive. One that is gone needs none of these."""
-        try:
+        """pin, unpin, snooze, unsnooze or archive. One that is gone needs none of these."""
+        if self.thread(thread, limit=1):
             self.call("t3_thread_organize", threadId=thread, action=action)
-        except Failed as failed:
-            if failed.code != "thread_not_found":
-                raise
 
     def rename(self, thread, title):
         self.call("t3_thread_update", threadId=thread, action="rename", title=title)
 
     def stop(self, thread, why):
-        try:
-            self.call("t3_thread_interrupt", threadId=thread, stop=True, reason=why)
-        except Failed:
-            pass  # it had already ended
+        """Returns once the thread has stopped, so that nothing writes in its folder any more."""
+        for _ in range(20):
+            found = self.thread(thread, limit=1)
+            if not found or found["thread"]["status"] not in ACTIVE:
+                return
+            try:
+                self.call("t3_thread_interrupt", threadId=thread, stop=True, reason=why)
+            except Failed:
+                pass  # it ended just now, or the next look says it didn't
+            time.sleep(0.5)
+        raise Unreachable("an agent doesn't stop")
 
     def questions(self, thread):
         """The open questions, each as {id, question, options}, with the request each belongs to."""
@@ -248,14 +252,15 @@ class T3:
             self.call("t3_pending_request", action="respond", threadId=thread, requestId=request, answers=answers)
 
     def answers(self, thread):
-        """What was answered in the thread, as (question, answer), oldest first."""
+        """What was answered in the thread, as (question, answer, the options offered), oldest first."""
         found = []
         for item in (self.thread(thread, "activity", 100, 20000) or {"items": []})["items"]:
             if item["type"] != "user_input_request" or item["status"] != "completed":
                 continue
             try:
                 asked = json.loads(item["text"])
-                found += [(question["question"], asked["answers"].get(question["id"])) for question in asked["questions"]]
+                found += [(question["question"], asked["answers"].get(question["id"]),
+                           [option["label"] for option in question.get("options") or []]) for question in asked["questions"]]
             except (ValueError, KeyError, TypeError, AttributeError):
                 continue
         return found

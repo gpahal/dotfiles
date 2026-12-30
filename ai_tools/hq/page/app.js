@@ -14,6 +14,8 @@ const html = (parts, ...values) => ({
 });
 
 const wanted = () => decodeURIComponent(location.hash.slice(1));
+// Questions come in Markdown
+const plain = text => text.replace(/`/g, '');
 const count = (number, what) => `${number} ${what}${number === 1 ? '' : 's'}`;
 const since = minutes => minutes < 1 ? 'just now' : minutes < 90 ? `${minutes} min` : `${Math.round(minutes / 60)} hours`;
 
@@ -36,7 +38,7 @@ function task(one) {
 }
 
 function manager(shown) {
-    const needs = shown.needs.map(one => html`<div class="needs"><p>${one.text}</p><p class="quiet"><span class="amber">Needs you</span> for ${since(one.minutes)}. Answer in the chat</p></div>`);
+    const needs = shown.needs.map(one => html`<div class="needs"><p>${plain(one.text)}</p><p class="quiet"><span class="amber">Needs you</span> for ${since(one.minutes)}. Answer in the chat</p></div>`);
     const gone = shown.gone ? html`<div class="needs"><p>This manager's thread is archived or deleted</p><p class="quiet">Nothing new starts or merges. Type /manager ${shown.name} in a thread to go on</p></div>` : '';
     const repair = shown.repair ? html`<p class="quiet amber">${shown.repair}</p>` : '';
     const tasks = shown.tasks.length ? shown.tasks.map(task) : html`<p class="quiet">Nothing is open. Ask the manager for something in the chat.</p>`;
@@ -51,7 +53,7 @@ function everyone(projects) {
         return html`<p class="quiet">There are no managers yet. Type /manager and a name, such as /manager camera, in a T3 Code thread.</p>`;
     }
     return html`${names.map(name => html`<p class="group">${name}</p>${projects[name].map(one => html`<a class="row" href="#${encodeURIComponent(one.key)}"><b>${one.name}</b>${
-        one.gone ? html`<span class="amber">its thread is gone</span>` : one.needs ? html`<span class="amber">${one.needs}</span>`
+        one.gone ? html`<span class="amber">its thread is gone</span>` : one.needs ? html`<span class="amber">${plain(one.needs)}</span>`
             : html`<span class="quiet">${one.tasks ? `${count(one.tasks, 'request')}, ${one.running} running` : 'nothing open'}</span>`}<span class="quiet">${one.needs ? 'waits for you' : one.left}</span></a>`)}`)}`;
 }
 

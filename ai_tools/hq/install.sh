@@ -160,6 +160,7 @@ apply() {
     require_cmd jq || return 1
     require_cmd curl || return 1
     require_cmd tailscale || return 1
+    require_cmd t3 || return 1
     # Cached for the checks below, which ask inside $( )
     ntfy_tailscale_status > /dev/null || true
     if ! host="$(ntfy_host)"; then

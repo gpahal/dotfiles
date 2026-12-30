@@ -126,16 +126,17 @@ def others(engine, manager, since):
     return lines[-15:]
 
 
-def text(engine, manager, acts=(), full=False, since=None):
+def text(engine, manager, full=False, since=None):
     """The hand-over. full is the longer one, for a chat that was shortened or a new thread."""
     store, now = engine.store, engine.store.now()
     project = store.get("projects", manager["project_id"])
     since = manager["told"] if since is None else since
-    number = max([act["id"] for act in acts], default=store.one("SELECT max(id) AS id FROM events")["id"] or 0)
+    acts = engine.acts(manager)
+    number = acts[-1]["id"] if acts else engine.newest_event()
     parts = [f"[hq {number}, {clock(now)}, {project['name']}/{manager['name']}. Not from the owner]"]
     if full:
         parts += [*([SHORTENED] if manager["told"] else []), "", TOLD.read_text().strip(), ""]
-    parts += _part("Why now:", [act["text"] for act in acts])
+    parts += _part("To deal with:", [act["text"] for act in acts])
 
     parts += _part("The owner's rules:", [f"{rule['text']} (rule {rule['id']}, {day(rule['at'])})" for rule in engine.rules(manager)])
     notes = store.all("SELECT * FROM events WHERE kind = 'note' AND ended_at IS NULL AND ticket_id IS NULL AND project_id = ? "
@@ -143,9 +144,8 @@ def text(engine, manager, acts=(), full=False, since=None):
                       project["id"], since, full, manager["id"])
     parts += _part("Notes:", [f"{note['text']} (note {note['id']}, {day(note['at'])})" for note in notes])
 
-    acted = {act["text"] for act in acts}
-    events = store.all("SELECT * FROM events WHERE manager_id = ? AND id > ? AND kind IN ('history', 'act') ORDER BY id", manager["id"], since)
-    news = [f"{when(event['at'], now)} {event['text']}" for event in events if event["text"] not in acted]
+    events = store.all("SELECT * FROM events WHERE manager_id = ? AND id > ? AND kind = 'history' ORDER BY id", manager["id"], since)
+    news = [f"{when(event['at'], now)} {event['text']}" for event in events]
     parts += _part("Since you were last told:", news[-20:])
 
     questions = store.all("SELECT * FROM events WHERE kind = 'question' AND ended_at IS NULL AND manager_id = ? ORDER BY id", manager["id"])

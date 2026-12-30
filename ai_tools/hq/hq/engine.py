@@ -22,6 +22,7 @@ import steps
 import t3 as t3_code
 import times
 from alerts import NotSent
+from store import Refused
 
 ROUND = 5
 MINUTE = 60
@@ -211,6 +212,8 @@ class Engine:
     def attend(self, manager):
         """Tells the manager what it has to deal with, and parks a question that holds that up."""
         # hq's own messages are found by how they begin. A turn can write many of its own after one
+        # Until T3 has answered, nothing starts or merges for it
+        self.alive.pop(manager["id"], None)
         found = self.t3.thread(manager["thread_id"], limit=100, longest=200)
         now = self.store.now()
         self.alive[manager["id"]] = found is not None
@@ -242,17 +245,18 @@ class Engine:
         if not busy and newest and newest["status"] == "completed" and not unseen:
             self.store.run("UPDATE events SET ended_at = ? WHERE kind = 'act' AND ended_at IS NULL AND manager_id = ? AND id <= ?",
                            now, manager["id"], manager["told"])
-        quiet = busy and not asked and newest["runId"] in (run for _, run in ours)
+        # A turn hq began, and the owner hasn't joined
+        joined = {item["runId"] for item in found["items"] if item["type"] == "user_message" and item["createdBy"] == "user"}
+        quiet = busy and not asked and newest["runId"] in {run for _, run in ours} - joined
         # Only hq snoozes a thread without an end
         if not quiet and thread["snoozed"] and (thread["snoozedUntil"] or "").startswith("9999"):
             self.t3.organize(manager["thread_id"], "unsnooze")
 
-        acts = self.store.all("SELECT * FROM events WHERE kind = 'act' AND ended_at IS NULL AND manager_id = ? ORDER BY id",
-                              manager["id"])
-        if not acts:
-            return
+        acts = self.acts(manager)
         if busy:
-            if asked and now - acts[0]["at"] >= PARKED_AFTER:
+            # What its turn already has is no reason to park the question
+            new = [act for act in acts if act["id"] > manager["told"]]
+            if asked and new and now - new[0]["at"] >= PARKED_AFTER:
                 self.park(manager, asked)
             return
         failed = 0
@@ -265,13 +269,19 @@ class Engine:
                        "Its last turns failed. Pick another model in its thread, or type "
                        f"/manager {manager['name']} in a new one.", self.t3.link(manager["thread_id"]))
             return
+        if not acts:
+            return
         number = acts[-1]["id"]
         newest_event = self.newest_event()
-        sent = self.t3.send(manager["thread_id"], handover.text(self, manager, acts=acts),
+        sent = self.t3.send(manager["thread_id"], handover.text(self, manager),
                             f"hq-{manager['id']}-{number}-{newest['ordinal'] if newest else 0}")
         self.sent[manager["id"]] = [(number, sent.get("runId"))]
         self.t3.organize(manager["thread_id"], "snooze")
         self.store.change("managers", manager["id"], told=newest_event)
+
+    def acts(self, manager):
+        """What the manager still has to deal with."""
+        return self.store.all("SELECT * FROM events WHERE kind = 'act' AND ended_at IS NULL AND manager_id = ? ORDER BY id", manager["id"])
 
     def newest_event(self):
         return self.store.one("SELECT max(id) AS id FROM events")["id"] or 0
@@ -285,11 +295,15 @@ class Engine:
         return said
 
     def park(self, manager, asked):
+        # Saved first, and once, so that no question is lost between the two
+        with self.store.write():
+            for question in asked:
+                options = "; ".join(option["label"] for option in question.get("options") or [])
+                text = question["question"] + (f" ({options})" if options else "")
+                if not self.store.one("SELECT 1 FROM events WHERE kind = 'question' AND ended_at IS NULL AND manager_id = ? AND text = ?",
+                                      manager["id"], text):
+                    self.store.event("question", text, manager["project_id"], manager["id"])
         self.t3.answer(manager["thread_id"], asked, NOT_ANSWERED)
-        for question in asked:
-            options = "; ".join(option["label"] for option in question.get("options") or [])
-            self.store.event("question", question["question"] + (f" ({options})" if options else ""),
-                             manager["project_id"], manager["id"])
 
     # Tickets
 
@@ -300,12 +314,13 @@ class Engine:
         if not tickets and not running:
             return
         repo.clone()
+        errors = []
         threads = self.t3.threads(self.t3_project(project)) if any(job["thread_id"] for job in running) else {}
         for job in running:
             if job["kind"] == "merge":
-                self.go_on_merging(project, job)
+                self._try(errors, self.go_on_merging, project, job)
             elif job["thread_id"]:
-                self.follow(project, job, threads.get(job["thread_id"]))
+                self._try(errors, self.follow, project, job, threads.get(job["thread_id"]))
 
         fetched = False
         merges = []
@@ -318,12 +333,12 @@ class Engine:
                 merges.append((ticket, step))
             elif step.what != "wait":
                 self.take(project, ticket, step)
-        self.merge_next(project, merges)
+        self._try(errors, self.merge_next, project, merges)
 
         ready = self.store.all("SELECT * FROM jobs WHERE project_id = ? AND ended_at IS NULL AND thread_id IS NULL "
                                "AND kind != 'merge' ORDER BY id", project["id"])
-        errors = [done.exception() for done in [self.pool.submit(self.launch, project, job) for job in ready]
-                  if done.exception()]
+        errors += [done.exception() for done in [self.pool.submit(self.launch, project, job) for job in ready]
+                   if done.exception()]
         if errors:
             raise errors[0]
 
@@ -333,9 +348,10 @@ class Engine:
 
     def take(self, project, ticket, step):
         if step.what == "stop":
-            self.store.change("tickets", ticket["id"], state="stopped")
-            self.act(f"#{ticket['id']} {ticket['title']} stopped: {step.why}", {"id": ticket["manager_id"], "project_id": project["id"]},
-                     ticket["task_id"], ticket["id"])
+            with self.store.write():
+                self.store.change("tickets", ticket["id"], state="stopped")
+                self.act(f"#{ticket['id']} {ticket['title']} stopped: {step.why}", {"id": ticket["manager_id"], "project_id": project["id"]},
+                         ticket["task_id"], ticket["id"])
         elif step.what == "done":
             self.done(project, ticket)
         elif step.what == "start" and self.may_act(ticket["manager_id"]):
@@ -347,7 +363,8 @@ class Engine:
         if not jobs:
             before = self.store.all("SELECT id, state FROM tickets WHERE id IN (SELECT value FROM json_each(?))",
                                     json.dumps(ticket["waits_for"]))
-            if any(other["state"] != "done" for other in before):
+            # One that was deleted is missing here, and its manager was told
+            if len(before) < len(set(ticket["waits_for"])) or any(other["state"] != "done" for other in before):
                 return
         running = self.store.one("SELECT count(*) AS n FROM jobs JOIN tickets ON tickets.id = ticket_id "
                                  "JOIN tasks ON tasks.id = task_id WHERE manager_id = ? AND ended_at IS NULL AND jobs.kind != 'merge'",
@@ -361,7 +378,8 @@ class Engine:
                 self.waiting[ticket["id"]] = "waits for a free agent"
                 return
             model = same or self.models.pick(step.kind, self.t3.limits(), self.models.companies(jobs), avoid)
-            if model is None and avoid and step.kind != "review":
+            # A second look by the same model is better than none, once waiting for another can't help
+            if model is None and avoid and (step.kind != "review" or not self.models.pick(step.kind, {}, self.models.companies(jobs), avoid)):
                 model = self.models.pick(step.kind, self.t3.limits(), self.models.companies(jobs))
             if model is None:
                 self.waiting[ticket["id"]] = "waits for a free model"
@@ -377,6 +395,7 @@ class Engine:
         manager = {"id": ticket["manager_id"], "project_id": project["id"]}
         with self.store.write():
             self.store.change("tickets", ticket["id"], state="done")
+            self.store.run("UPDATE projects SET repair = NULL WHERE repair = ?", ticket["id"])
             if ticket["reviewers"] == 0:
                 self.act(f"Research #{ticket['id']} {ticket['title']} is back. read_ticket has the report", manager,
                          ticket["task_id"], ticket["id"])
@@ -401,8 +420,9 @@ class Engine:
         ticket = self.store.get("tickets", job["ticket_id"]) if job["ticket_id"] else None
         name = f"#{ticket['id']} {job['kind']}: {ticket['title']}" if ticket else f"{job['kind'].capitalize()} of {project['name']}"
         try:
+            may_act = not ticket or self.may_act(self.manager_of(ticket)["id"])
             earlier = None
-            if job["kind"] == "research":
+            if job["kind"] == "research" and may_act:
                 earlier = self.store.one("SELECT * FROM jobs WHERE ticket_id = ? AND id < ? AND result IS NOT NULL ORDER BY id DESC",
                                          ticket["id"], job["id"])
             if earlier and self.t3.thread(earlier["thread_id"], limit=1):
@@ -412,20 +432,47 @@ class Engine:
                 return
             thread = self.t3.launched(home, self.request(job))
             if thread is None:
+                if not may_act:
+                    # It never began, and must not hold up another manager's
+                    self.store.run("DELETE FROM jobs WHERE id = ?", job["id"])
+                    return
                 # Whatever is in the folder is from a start that never got to T3
-                if job["kind"] != "full tests" or not ticket:
-                    repo.close_worktree(job["id"])
+                repo.close_worktree(job["id"])
+                if job["kind"] == "full tests" and ticket:
+                    job = self.prepare(project, job, ticket)
+                    if job is None:
+                        return
+                else:
                     self.open_folder(project, job, ticket)
                 thread = self.t3.launch(home, name[:100], self.prompt(project, job, ticket),
                                         self.models.selection(job["model"]), repo.worktree(job["id"]),
                                         prompts.FORMS[job["kind"]], self.request(job))
             self.store.change("jobs", job["id"], thread_id=thread)
-            self.t3.organize(thread, "snooze")
         except (t3_code.Failed, repos.Failed) as error:
             logging.warning("job %s couldn't start: %s", job["id"], error)
             self.store.event("history", f"{job['model']} couldn't start: {error}", project["id"],
                              self.manager_of(ticket)["id"] if ticket else None, ticket and ticket["task_id"], ticket and ticket["id"])
             self.store.change("jobs", job["id"], ended_at=self.store.now())
+            return
+        try:
+            self.t3.organize(thread, "snooze")
+        except t3_code.Failed as error:
+            logging.warning("the thread of job %s stays in view: %s", job["id"], error)
+
+    def prepare(self, project, job, ticket):
+        """Makes the commit that would go live, for its tests. Returns the job, or None when there is none to test."""
+        repo, branch = self.repo(project), self.branch(project)
+        made, files = repo.squash(job["id"], self.reviewed(ticket["id"]), branch, self.message(ticket))
+        if made:
+            self.store.change("jobs", job["id"], code=made)
+            return job | {"code": made}
+        found = {"failures": [], "conflicts": files} if files else {"failures": [], "merged": repo.tip(branch)}
+        self.store.change("jobs", job["id"], result=json.dumps(found), ended_at=self.store.now())
+        return None
+
+    def reviewed(self, ticket):
+        """The commit that was reviewed last."""
+        return next((job["code"] for job in reversed(self.jobs(ticket)) if job["kind"] == "review"), None)
 
     def conflicting(self, ticket, job):
         """Whether this fix is there to solve a merge conflict."""
@@ -502,8 +549,8 @@ class Engine:
             if output is None and ticket:
                 manager = self.manager_of(ticket)
                 self.store.event("history", f"#{ticket['id']}: {why}", project["id"], manager["id"], ticket["task_id"], ticket["id"])
-        if not ticket and output:
-            self.pass_on(project, job, output)
+            if output and not ticket:
+                self.pass_on(project, job, output)
 
     def keep_pictures(self, folder, ticket, names):
         kept = []
@@ -524,55 +571,55 @@ class Engine:
 
     def cancel(self, project, manager, tickets, why):
         """Cancels open tickets, and tells every manager whose tickets waited for them."""
-        with self.lock:
+        # First what can fail, so that a ticket isn't cancelled while its agent or pull request lives on
+        for ticket in tickets:
+            jobs = self.jobs(ticket["id"])
+            pushed = next((job for job in jobs if job["kind"] == "merge" and not job["ended_at"]), None)
+            if pushed and self.settings(project)["merge"] == "direct":
+                # The answer to its push got lost
+                self.repo(project).fetch()
+                if self.repo(project).contains(self.branch(project), pushed["code"]):
+                    raise Refused(f"#{ticket['id']} has just been merged.")
+            for job in jobs:
+                if not job["ended_at"] and job["kind"] != "merge":
+                    self.end(project, job, "it was cancelled")
+            if any(job["kind"] == "merge" for job in jobs) and self.settings(project)["merge"] == "pull request":
+                self.gh(self.repo(project), "pr", "close", f"hq/{ticket['id']}", "--delete-branch")
+        gone = {ticket["id"] for ticket in tickets}
+        with self.store.write():
             for ticket in tickets:
                 self.store.change("tickets", ticket["id"], state="cancelled")
-                for job in self.jobs(ticket["id"]):
-                    if not job["ended_at"] and job["kind"] == "merge":
-                        self.end_merge(project, job, {"problem": "it was cancelled"})
-                        if self.settings(project)["merge"] == "pull request":
-                            self.close_request(project, ticket)
-                    elif not job["ended_at"]:
-                        self.end(project, job, "it was cancelled")
+                self.store.run("UPDATE jobs SET ended_at = ? WHERE ticket_id = ? AND ended_at IS NULL", self.store.now(), ticket["id"])
                 self.store.event("history", f"#{ticket['id']} {ticket['title']} cancelled: {why}", project["id"], manager["id"],
                                  ticket["task_id"], ticket["id"])
-                if project["repair"] == ticket["id"]:
-                    self.store.change("projects", project["id"], repair=None)
-            gone = {ticket["id"] for ticket in tickets}
+                self.store.run("UPDATE projects SET repair = NULL WHERE repair = ?", ticket["id"])
             for other in self.open_tickets("project_id", project["id"]):
                 if gone.intersection(other["waits_for"]):
                     self.act(f"#{other['id']} {other['title']} waits for a ticket that was cancelled: "
                              f"{', '.join(f'#{number}' for number in sorted(gone.intersection(other['waits_for'])))}. Change or cancel it",
                              {"id": other["manager_id"], "project_id": project["id"]}, other["task_id"], other["id"])
 
-    def close_request(self, project, ticket):
-        try:
-            self.gh(self.repo(project), "pr", "close", f"hq/{ticket['id']}", "--delete-branch")
-        except t3_code.Unreachable as error:
-            logging.warning("the pull request of #%s is still open: %s", ticket["id"], error)
-
     def delete(self, project, manager):
         """Everything of the manager's own goes. Rules and notes for the whole project stay."""
-        with self.lock:
-            tickets = self.store.all("SELECT tickets.* FROM tickets JOIN tasks ON tasks.id = task_id WHERE manager_id = ?", manager["id"])
-            self.cancel(project, manager, [ticket for ticket in tickets if ticket["state"] in ("open", "stopped")], "its manager was deleted")
-            jobs = [job for ticket in tickets for job in self.jobs(ticket["id"])]
-            for thread in {job["thread_id"] for job in jobs if job["thread_id"]}:
-                self.t3.organize(thread, "archive")
-            repo = self.repo(project)
-            if repo.code.exists():
-                repo.forget(job["id"] for job in jobs)
-            for ticket in tickets:
-                shutil.rmtree(self.data / "files" / str(ticket["id"]), ignore_errors=True)
-            with self.store.write():
-                mine = "ticket_id IN (SELECT tickets.id FROM tickets JOIN tasks ON tasks.id = task_id WHERE manager_id = ?)"
-                self.store.run(f"DELETE FROM jobs WHERE {mine}", manager["id"])
-                self.store.run("DELETE FROM events WHERE manager_id = ?", manager["id"])
-                self.store.run("DELETE FROM tickets WHERE task_id IN (SELECT id FROM tasks WHERE manager_id = ?)", manager["id"])
-                self.store.run("DELETE FROM tasks WHERE manager_id = ?", manager["id"])
-                self.store.run("DELETE FROM managers WHERE id = ?", manager["id"])
-            # The manager's own turn still runs
-            self.leaving.add(manager["thread_id"])
+        tickets = self.store.all("SELECT tickets.* FROM tickets JOIN tasks ON tasks.id = task_id WHERE manager_id = ?", manager["id"])
+        self.cancel(project, manager, [ticket for ticket in tickets if ticket["state"] in ("open", "stopped")], "its manager was deleted")
+        jobs = [job for ticket in tickets for job in self.jobs(ticket["id"])]
+        for thread in {job["thread_id"] for job in jobs if job["thread_id"]}:
+            self.t3.organize(thread, "archive")
+        repo = self.repo(project)
+        if repo.code.exists():
+            repo.forget(job["id"] for job in jobs)
+        for ticket in tickets:
+            shutil.rmtree(self.data / "files" / str(ticket["id"]), ignore_errors=True)
+        with self.store.write():
+            mine = "ticket_id IN (SELECT tickets.id FROM tickets JOIN tasks ON tasks.id = task_id WHERE manager_id = ?)"
+            self.store.run(f"DELETE FROM jobs WHERE {mine}", manager["id"])
+            self.store.run("DELETE FROM events WHERE manager_id = ?", manager["id"])
+            self.store.run("DELETE FROM tickets WHERE task_id IN (SELECT id FROM tasks WHERE manager_id = ?)", manager["id"])
+            self.store.run("DELETE FROM tasks WHERE manager_id = ?", manager["id"])
+            self.store.run("DELETE FROM managers WHERE id = ?", manager["id"])
+        # The manager's own turn still runs
+        self.leaving.add(manager["thread_id"])
 
     # Merging
 
@@ -621,109 +668,89 @@ class Engine:
         repo, branch = self.repo(project), settings["branch"]
         jobs = self.jobs(ticket["id"])
         reviewed = max(job["id"] for job in jobs if job["kind"] == "review")
-        tests = [job for job in jobs if job["kind"] == "full tests" and job["id"] > reviewed and steps.result(job)]
-        if tests and repo.git("rev-parse", f"{tests[-1]['code']}^") == repo.tip(branch):
-            if settings["merge"] == "pull request" or self.said_yes(ticket["id"]):
-                return tests[-1]["code"]
+        tests = [job for job in jobs if job["kind"] == "full tests" and job["id"] > reviewed]
+        passed = [job for job in tests if steps.result(job)]
+        if passed and repo.git("rev-parse", f"{passed[-1]['code']}^") == repo.tip(branch):
+            if self.said_yes(ticket):
+                return passed[-1]["code"]
             self.waiting[ticket["id"]] = "waits for your yes to go live"
-            manager = {"id": ticket["manager_id"], "project_id": project["id"]}
-            self.act_once(f"{GO_LIVE}: #{ticket['id']} {ticket['title']}. All tests pass. Use deploy to ask the owner", manager,
-                          0, ticket["id"])
+            self.act_once(f"{GO_LIVE}: {self.live_name(ticket)}. All tests pass. Use deploy to ask the owner",
+                          {"id": ticket["manager_id"], "project_id": project["id"]}, 0, ticket["id"])
             return None
         others = self.store.one("SELECT 1 FROM jobs WHERE project_id = ? AND kind = 'full tests' AND ticket_id IS NOT NULL AND ended_at IS NULL",
                                 project["id"])
-        avoid = [job["model"] for job in jobs if job["kind"] == "full tests" and job["id"] > reviewed and not steps.result(job)]
-        model = self.models.pick("full tests", self.t3.limits(), avoid=avoid)
+        model = self.models.pick("full tests", self.t3.limits(), avoid=[job["model"] for job in tests if job not in passed])
         # One at a time, since the next merge would make the others' results old
         if others or model is None:
             self.waiting[ticket["id"]] = "waits for the full tests"
-            return None
-        job = self.store.add("jobs", project_id=project["id"], ticket_id=ticket["id"], kind="full tests", model=model, code=code,
-                             started_at=self.store.now())
-        made, files = repo.squash(job, code, branch, self.message(ticket))
-        if made:
-            self.store.change("jobs", job, code=made)
         else:
-            found = {"failures": [], "conflicts": files} if files else {"failures": [], "merged": repo.tip(branch)}
-            self.store.change("jobs", job, result=json.dumps(found), ended_at=self.store.now())
+            self.store.add("jobs", project_id=project["id"], ticket_id=ticket["id"], kind="full tests", model=model, code=code,
+                           started_at=self.store.now())
         return None
 
+    def live_name(self, ticket):
+        """The ticket with the version that was reviewed, so a yes never counts for code that came after it."""
+        reviewed = self.reviewed(ticket["id"])
+        return f"#{ticket['id']} {ticket['title']} ({reviewed[:7] if reviewed else 'not reviewed'})"
+
     def said_yes(self, ticket):
-        return self.store.one("SELECT 1 FROM events WHERE ticket_id = ? AND kind = 'owner' AND text LIKE 'Yes%'", ticket) is not None
+        return any(self.live_name(ticket) in event["text"] for event in
+                   self.store.all("SELECT text FROM events WHERE ticket_id = ? AND kind = 'owner' AND text LIKE 'Yes: %'", ticket["id"]))
 
     def end_merge(self, project, job, found):
-        self.store.change("jobs", job["id"], result=json.dumps(found), ended_at=self.store.now())
-        if "merged" in found:
-            ticket = self.store.get("tickets", job["ticket_id"])
-            manager = self.manager_of(ticket)
-            self.store.event("history", f"#{ticket['id']} {ticket['title']} merged", project["id"], manager["id"], ticket["task_id"], ticket["id"])
-            if project["repair"] == ticket["id"]:
-                self.store.change("projects", project["id"], repair=None)
+        with self.store.write():
+            self.store.change("jobs", job["id"], result=json.dumps(found), ended_at=self.store.now())
+            if "merged" in found:
+                ticket = self.store.get("tickets", job["ticket_id"]) | {"manager_id": self.manager_of(self.store.get("tickets", job["ticket_id"]))["id"]}
+                self.store.event("history", f"#{ticket['id']} {ticket['title']} merged", project["id"], ticket["manager_id"], ticket["task_id"], ticket["id"])
+                self.done(project, ticket)
 
     def go_on_merging(self, project, job):
-        """Safe to repeat after a crash: it looks at what is there before it pushes."""
+        """Safe to repeat after a crash, or when nobody knows whether a push arrived: it looks at what is there first."""
         settings, repo = self.settings(project), self.repo(project)
         ticket = self.store.get("tickets", job["ticket_id"])
-        branch = settings["branch"]
+        branch, may_act = settings["branch"], self.may_act(self.manager_of(ticket)["id"])
         try:
             if settings["merge"] == "pull request":
-                self.go_on_with_request(project, job, ticket, settings)
+                self.go_on_with_request(project, job, ticket, settings, may_act)
                 return
             repo.fetch()
             if repo.contains(branch, job["code"]):
                 self.end_merge(project, job, {"merged": job["code"]})
-                return
-            if not self.may_act(self.manager_of(ticket)["id"]):
-                return
-            if settings["deploys"]:
+            elif not may_act:
+                self.end_merge(project, job, {"moved": True})
+            elif settings["deploys"]:
                 self.end_merge(project, job, {"merged": job["code"]} if repo.push(job["code"], branch) else {"moved": True})
-                return
-            reviewed = [other["code"] for other in self.jobs(ticket["id"]) if other["kind"] == "review"][-1]
-            for _ in range(5):
-                made, files = repo.squash(job["id"], reviewed, branch, self.message(ticket))
-                if files:
-                    self.end_merge(project, job, {"conflicts": files})
-                    return
+            else:
+                made, files = repo.squash(job["id"], self.reviewed(ticket["id"]), branch, self.message(ticket))
                 if made is None:
-                    self.end_merge(project, job, {"merged": repo.tip(branch)})
+                    self.end_merge(project, job, {"conflicts": files} if files else {"merged": repo.tip(branch)})
                     return
                 self.store.change("jobs", job["id"], code=made)
+                # Not when the branch moved meanwhile. The next round then starts from the newest
                 if repo.push(made, branch):
                     self.end_merge(project, job, {"merged": made})
-                    return
-        except repos.Failed as error:
-            self.end_merge(project, job, {"problem": f"Git refused the merge: {error}"})
+        except repos.Refused as error:
+            self.end_merge(project, job, {"problem": f"it couldn't be merged: {error}"})
 
-    def go_on_with_request(self, project, job, ticket, settings):
+    def go_on_with_request(self, project, job, ticket, settings, may_act):
         """Opens the ticket's pull request, and waits until the host says it is merged or closed."""
         repo, name = self.repo(project), f"hq/{ticket['id']}"
         manager = self.manager_of(ticket)
         opened = self.gh(repo, "pr", "view", name, "--json", "url,state,mergeable,reviewDecision,headRefOid,mergeCommit")
-        found = json.loads(opened) if opened else None
-        # An older pull request of this ticket was closed, or this job's code isn't in it yet
-        if not found or found["state"] == "OPEN" and found["headRefOid"] != job["code"] or \
-                found["state"] == "CLOSED" and found["headRefOid"] != job["code"]:
-            if not self.may_act(manager["id"]):
-                return
-            made = job["code"]
-            if not settings["deploys"]:
-                made, files = repo.squash(job["id"], job["code"], settings["branch"], self.message(ticket))
-                if made is None:
-                    self.end_merge(project, job, {"conflicts": files} if files else {"merged": repo.tip(settings["branch"])})
-                    return
-                self.store.change("jobs", job["id"], code=made)
-            repo.push_ticket_branch(made, name)
-            if not found or found["state"] == "CLOSED":
-                title, _, body = self.message(ticket).partition("\n\n")
-                url = self.gh(repo, "pr", "create", "--head", name, "--base", settings["branch"], "--title", title, "--body", body, must=True)
-            else:
-                url = found["url"]
-            self.act(f"The pull request for #{ticket['id']} {ticket['title']} is open: {url.strip()}. Give the owner the link", manager,
-                     ticket["task_id"], ticket["id"])
-            return
-        if found["state"] == "MERGED":
+        found = json.loads(opened) if opened else {"state": "none", "headRefOid": None}
+        state, head = found["state"], found["headRefOid"]
+        ours = [other["code"] for other in self.jobs(ticket["id"]) if other["kind"] == "merge"]
+        if state == "MERGED":
             self.end_merge(project, job, {"merged": (found["mergeCommit"] or {}).get("oid") or job["code"], "waited": True})
-        elif found["state"] == "CLOSED":
+        elif state == "OPEN" and head not in ours:
+            self.act_once(f"Someone else pushed to the pull request of #{ticket['id']} {ticket['title']}, so hq leaves it to them: {found['url']}. "
+                          "The ticket is done once it is merged. Tell the owner", manager, job["started_at"], ticket["id"])
+        elif head != job["code"]:
+            # This job's code isn't there yet. An older request of this ticket may be, open or closed
+            if may_act:
+                self.open_request(project, job, ticket, settings, manager, name, found, ours)
+        elif state == "CLOSED":
             self.end_merge(project, job, {"problem": f"the pull request was closed without merging: {found['url']}"})
         elif found["mergeable"] == "CONFLICTING":
             self.end_merge(project, job, {"conflicts": ["see git status"], "waited": True})
@@ -734,16 +761,33 @@ class Engine:
             if repo.git("rev-parse", f"{job['code']}^") != repo.tip(settings["branch"]):
                 self.end_merge(project, job, {"moved": True, "waited": True})
 
+    def open_request(self, project, job, ticket, settings, manager, name, found, ours):
+        repo, made = self.repo(project), job["code"]
+        if not settings["deploys"]:
+            repo.fetch()
+            made, files = repo.squash(job["id"], self.reviewed(ticket["id"]), settings["branch"], self.message(ticket))
+            if made is None:
+                self.end_merge(project, job, {"conflicts": files} if files else {"merged": repo.tip(settings["branch"])})
+                return
+            self.store.change("jobs", job["id"], code=made)
+        if not repo.push_ticket_branch(made, name, [*ours, made]):
+            self.end_merge(project, job, {"problem": f"someone else pushed to its branch {name}"})
+            return
+        url = found.get("url")
+        if found["state"] != "OPEN":
+            title, _, body = self.message(ticket).partition("\n\n")
+            url = self.gh(repo, "pr", "create", "--head", name, "--base", settings["branch"], "--title", title, "--body", body)
+        self.act_once(f"The pull request for #{ticket['id']} {ticket['title']} is open: {url.strip()}. Give the owner the link", manager,
+                      0, ticket["id"])
+
     @staticmethod
-    def gh(repo, *words, must=False):
+    def gh(repo, *words):
         try:
             done = subprocess.run(["gh", *words], cwd=repo.code, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
         except (OSError, subprocess.TimeoutExpired) as error:
             raise t3_code.Unreachable(f"gh {words[0]} {words[1]}: {error}") from None
         if done.returncode == 0:
             return done.stdout
-        if must:
-            raise repos.Failed(done.stderr.strip()[-800:])
         if "no pull requests found" in done.stderr:
             return None
         raise t3_code.Unreachable(f"gh {words[0]} {words[1]}: {done.stderr.strip()[-300:]}")
@@ -901,42 +945,49 @@ class Engine:
                          f"rounds of fixes so far: {steps.failed_rounds(self.jobs(job['ticket_id']))}\nIts latest actions:\n" + "\n".join(actions))
         return "\n\n".join(parts) or "Nothing runs any more."
 
-    def merged_since(self, project, before=None):
-        """The tickets merged since the last big check began, and the commit it looked at."""
-        ids = "AND id < ?" if before else "AND ? IS NULL"
-        last = self.store.one(f"SELECT * FROM jobs WHERE project_id = ? AND kind = 'audit' AND result IS NOT NULL {ids} ORDER BY id DESC",
-                              project["id"], before and before["id"])
+    def merged_since(self, project, before):
+        """The tickets merged since the last full look at everything, and the commit that one was given."""
+        last = self.store.one("SELECT * FROM jobs WHERE project_id = ? AND kind = 'audit' AND result IS NOT NULL AND id < ? ORDER BY id DESC",
+                              project["id"], before["id"])
         tickets = self.store.all("SELECT tickets.*, jobs.code, jobs.ended_at, tasks.manager_id FROM jobs JOIN tickets ON tickets.id = ticket_id "
                                  "JOIN tasks ON tasks.id = task_id WHERE jobs.project_id = ? AND kind = 'merge' AND ended_at >= ? "
                                  "AND json_extract(result, '$.merged') IS NOT NULL ORDER BY jobs.id",
                                  project["id"], last["started_at"] if last else 0)
-        return tickets, last["code"] if last else (f"{tickets[0]['code']}^" if tickets else "HEAD")
+        if last:
+            return tickets, last["code"]
+        return tickets, self.repo(project).git("rev-parse", f"{tickets[0]['code']}^" if tickets else "HEAD")
 
     def start_big_check(self, project):
         """Full tests and an audit, side by side, after 2 hours or 20 finished tasks."""
-        now = self.store.now()
+        now, due = self.store.now(), []
         for kind in ("full tests", "audit"):
-            jobs = self.store.all("SELECT * FROM jobs WHERE project_id = ? AND kind = ? AND ticket_id IS NULL ORDER BY id DESC LIMIT 3",
+            jobs = self.store.all("SELECT * FROM jobs WHERE project_id = ? AND kind = ? AND ticket_id IS NULL ORDER BY id DESC LIMIT 50",
                                   project["id"], kind)
-            if jobs and not jobs[0]["ended_at"]:
+            finished = next((job for job in jobs if job["result"]), None)
+            failed = jobs[:jobs.index(finished)] if finished else jobs
+            since = finished["started_at"] if finished else 0
+            merged = self.store.all("SELECT jobs.ended_at, manager_id FROM jobs JOIN tickets ON tickets.id = ticket_id JOIN tasks ON tasks.id = task_id "
+                                    "WHERE project_id = ? AND kind = 'merge' AND ended_at >= ? AND json_extract(result, '$.merged') IS NOT NULL "
+                                    "ORDER BY jobs.id", project["id"], since)
+            if not merged or jobs and not jobs[0]["ended_at"]:
                 continue
-            if jobs and not jobs[0]["result"]:
-                # One more try with another model, and then the next check comes at its usual time
-                tried_before = len(jobs) > 1 and not jobs[1]["result"] and jobs[0]["started_at"] - jobs[1]["started_at"] < CHECK_EVERY
-                if not tried_before:
-                    self.start_check(project, kind, avoid=[jobs[0]["model"]])
-                    continue
-            last = jobs[0]["started_at"] if jobs else 0
-            merged = self.store.all("SELECT ended_at FROM jobs WHERE project_id = ? AND kind = 'merge' AND ended_at >= ? "
-                                    "AND json_extract(result, '$.merged') IS NOT NULL ORDER BY id", project["id"], last)
-            if not merged:
+            if len(failed) % 2:
+                # At once with another model
+                due.append((kind, [failed[0]["model"]]))
                 continue
+            if failed:
+                self.act_once(f"The {'full tests' if kind == 'full tests' else 'audit'} of everything ended twice without a result. "
+                              "It is tried again in 2 hours", {"id": merged[-1]["manager_id"], "project_id": project["id"]}, failed[0]["started_at"])
             tasks = self.store.one("SELECT count(DISTINCT task_id) AS n FROM events WHERE project_id = ? AND kind = 'history' "
-                                   "AND text LIKE 'Done:%' AND at >= ?", project["id"], last)["n"]
-            if now - (last or merged[0]["ended_at"]) >= CHECK_EVERY or tasks >= CHECK_TASKS:
-                turn = self.store.one("SELECT count(*) AS n FROM jobs WHERE project_id = ? AND kind = 'audit' AND result IS NOT NULL",
-                                      project["id"])["n"]
-                self.start_check(project, kind, turn=turn if kind == "audit" else 0)
+                                   "AND text LIKE 'Done:%' AND at >= ?", project["id"], since)["n"]
+            if now - (jobs[0]["started_at"] if jobs else merged[0]["ended_at"]) >= CHECK_EVERY or tasks >= CHECK_TASKS and not failed:
+                due.append((kind, ()))
+        if due:
+            self.repo(project).fetch()
+        for kind, avoid in due:
+            turn = self.store.one("SELECT count(*) AS n FROM jobs WHERE project_id = ? AND kind = 'audit' AND result IS NOT NULL",
+                                  project["id"])["n"]
+            self.start_check(project, kind, turn=turn if kind == "audit" else 0, avoid=avoid)
 
     def pass_on(self, project, job, found):
         """Gives what a look or a big check found to the managers it concerns."""
@@ -967,9 +1018,10 @@ class Engine:
             return
         for folder in work.iterdir():
             job = self.store.get("jobs", int(folder.name)) if folder.name.isdigit() else None
-            if job and (not job["ended_at"] or self.kept(job)):
+            # Without a job, it is newer than a restored backup: somebody's work, which only the owner may delete
+            if not job or not job["ended_at"] or self.kept(job):
                 continue
-            if job and job["thread_id"]:
+            if job["thread_id"]:
                 self.t3.organize(job["thread_id"], "archive")
             repo.close_worktree(folder.name)
 
@@ -983,7 +1035,8 @@ class Engine:
         if not repo.code.exists():
             return
         old = {str(job["id"]) for job in self.store.all(
-            "SELECT jobs.id FROM jobs LEFT JOIN tickets ON tickets.id = ticket_id LEFT JOIN tasks ON tasks.id = task_id "
-            "WHERE project_id = ? AND ended_at < ? AND (ticket_id IS NULL OR tasks.state != 'open')", project["id"], self.store.now() - SAVED_FOR)}
+            "SELECT jobs.id FROM jobs JOIN tickets ON tickets.id = ticket_id JOIN tasks ON tasks.id = task_id WHERE project_id = ? "
+            # The last thing said about a task is that it was finished or cancelled
+            "AND tasks.state != 'open' AND (SELECT max(at) FROM events WHERE task_id = tasks.id) < ?", project["id"], self.store.now() - SAVED_FOR)}
         saved = repo.git("for-each-ref", "--format=%(refname:lstrip=2)", repos.SAVED).splitlines()
         repo.forget(old.intersection(saved))

@@ -1,7 +1,9 @@
 """The loop, against a played T3 Code and real Git: what merges, what is started twice, and what is lost."""
 
+import json
 import unittest
 
+import repo as repos
 from fakes import BUG, DONE, FINE, REPORT, Case, Killed, git
 
 
@@ -78,6 +80,22 @@ class Merging(Case):
         self.rounds()
         self.assertEqual((self.state(ticket), self.merged()[1]), ("done", ["Two is better"]))
 
+    def test_what_was_just_pushed_cannot_be_cancelled(self):
+        ticket, = self.tickets(("Two is better", {}))
+        self.rounds()
+        self.built(ticket, code="one\nTWO\nthree\n")
+        repo = self.engine.repo(self.store.one("SELECT * FROM projects"))
+        push = repo.push
+
+        def answer_lost(*given):
+            push(*given)
+            raise repos.Failed("the line was cut")
+        repo.push = answer_lost
+        self.assertRaisesRegex(repos.Failed, "cut", self.hand_back, self.job(ticket, "review"), FINE)
+        self.assertRaisesRegex(Exception, "just been merged", self.use, "cancel", manager=self.camera, task=self.task, why="not needed")
+        self.rounds()
+        self.assertEqual((self.state(ticket), self.merged()[1]), ("done", ["Two is better"]))
+
     def test_only_the_repair_merges_while_the_branch_is_broken(self):
         other, repair = self.tickets(("Other", {}), ("Repair", {}))
         self.use("repair", manager=self.camera, ticket=repair)
@@ -89,6 +107,53 @@ class Merging(Case):
         self.hand_back(self.job(repair, "review"), FINE)
         self.rounds()
         self.assertEqual(self.merged()[1], ["Repair", "Other"])
+
+
+class PullRequests(Case):
+    """The host is a bare repo, and gh is played here."""
+
+    def setUp(self):
+        super().setUp()
+        self.store.run("UPDATE projects SET settings = ?", '{"branch": "main", "merge": "pull request", "deploys": false}')
+        self.request, self.engine.gh = {}, self.gh
+        self.ticket, = self.tickets(("Two is better", {}))
+        self.rounds()
+        self.built(self.ticket, code="one\nTWO\nthree\n")
+        self.hand_back(self.job(self.ticket, "review"), FINE)
+
+    def gh(self, repo, command, action, *words):
+        if action == "create":
+            self.request = {"url": "https://host/1", "state": "OPEN", "mergeable": "MERGEABLE", "reviewDecision": "", "mergeCommit": None}
+            return self.request["url"]
+        if action == "close":
+            self.request["state"] = "CLOSED"
+        return json.dumps(self.request | {"headRefOid": git(self.remote, "rev-parse", f"hq/{self.ticket}")}) if self.request else None
+
+    def test_it_is_done_only_once_the_host_merged_it(self):
+        self.rounds()
+        self.assertEqual((self.state(self.ticket), self.merged()[1]), ("open", []))
+        self.assertIn("https://host/1", self.acts()[-1])
+        self.request["state"] = "MERGED"
+        self.rounds()
+        self.assertEqual(self.state(self.ticket), "done")
+
+    def test_what_someone_else_pushed_to_it_stays(self):
+        name = f"hq/{self.ticket}"
+        git(self.mine, "fetch", "--quiet", "origin")
+        git(self.mine, "checkout", "--quiet", name)
+        git(self.mine, "commit", "--quiet", "--allow-empty", "-m", "Theirs")
+        git(self.mine, "push", "--quiet", "origin", name)
+        self.request["mergeable"] = "CONFLICTING"
+        self.rounds()
+        self.assertIn("Someone else pushed", self.acts()[-1])
+        self.assertEqual(git(self.remote, "log", "-1", "--format=%s", name), "Theirs")
+
+    def test_cancelling_a_stopped_ticket_closes_it(self):
+        self.request["reviewDecision"] = "CHANGES_REQUESTED"
+        self.rounds()
+        self.assertEqual(self.state(self.ticket), "stopped")
+        self.use("cancel", manager=self.camera, task=self.task, why="not needed")
+        self.assertEqual(self.request["state"], "CLOSED")
 
 
 class GoingLive(Case):
@@ -111,7 +176,8 @@ class GoingLive(Case):
         self.rounds()
         self.assertRaisesRegex(Exception, "isn't ready", self.use, "deploy", manager=self.camera, tickets=[ticket])
         self.ready(ticket, code="live\n")
-        self.assertIn("Ask the owner", self.yes(ticket, says="No"))
+        for no in ("No", "Yes, but only after lunch", "Yesterday I said no"):
+            self.assertIn("Ask the owner", self.yes(ticket, says=no))
         self.rounds()
         self.assertEqual(self.merged()[1], [])
         self.yes(ticket)
@@ -129,6 +195,41 @@ class GoingLive(Case):
         self.assertEqual(self.merged()[1], ["Someone else's"])
         self.hand_back(self.job(ticket, "full tests"), {"command": "all", "minutes": 1, "failures": []})
         self.assertEqual(self.merged()[1], ["Someone else's", "Live"])
+
+
+    def test_a_crash_before_the_tests_start_puts_only_tested_code_live(self):
+        ticket, = self.tickets(("Live", {}))
+        self.rounds()
+        self.built(ticket, code="live\n")
+        self.t3.lose_answers = True
+        with self.assertRaises(Killed):
+            self.hand_back(self.job(ticket, "review"), FINE)
+        self.t3.lose_answers = False
+        self.start()
+        self.rounds()
+        tests = self.job(ticket, "full tests")
+        tested = git(self.t3.all[tests["thread_id"]]["folder"], "rev-parse", "HEAD")
+        self.hand_back(tests, {"command": "all", "minutes": 1, "failures": []})
+        self.yes(ticket)
+        self.rounds()
+        self.assertEqual(git(self.remote, "rev-parse", "main"), tested)
+
+    def test_a_yes_is_only_for_the_code_that_was_ready_then(self):
+        ticket, = self.tickets(("Live", {}))
+        self.rounds()
+        self.ready(ticket, code="live\n")
+        git(self.mine, "commit", "--quiet", "--allow-empty", "-m", "Someone else's")
+        git(self.mine, "push", "--quiet")
+        self.yes(ticket)
+        self.rounds()
+        self.hand_back(self.job(ticket, "full tests"), {"command": "all", "minutes": 1, "failures": [{"what": "x", "cause": "y", "ticket": ticket}]})
+        self.hand_back(self.job(ticket, "fix"), DONE, code="other\n")
+        self.hand_back(self.job(ticket, "review"), FINE)
+        self.hand_back(self.job(ticket, "full tests"), {"command": "all", "minutes": 1, "failures": []})
+        self.assertEqual(self.merged()[1], ["Someone else's"])
+        self.yes(ticket)
+        self.rounds()
+        self.assertEqual(self.merged(), ("other", ["Someone else's", "Live"]))
 
 
 class Agents(Case):
@@ -178,6 +279,16 @@ class Agents(Case):
         folder = self.t3.all[self.job(second, "build")["thread_id"]]["folder"]
         self.assertEqual((folder / "code").read_text(), "first\n")
 
+    def test_it_deletes_only_folders_of_agents_it_knows(self):
+        ticket, = self.tickets(("Two is better", {}))
+        self.rounds()
+        self.built(ticket, code="two\n")
+        work = self.folder / "hq/projects/1/work"
+        # As after a restore, which doesn't know the newest agents
+        (work / "900").mkdir()
+        self.rounds(2, minutes=1.1)
+        self.assertEqual({folder.name for folder in work.iterdir()}, {"900", str(self.job(ticket, "review")["id"])})
+
     def test_a_follow_up_goes_to_the_agent_that_did_the_research(self):
         ticket, = self.tickets(("What is it", {"research": True}))
         self.rounds()
@@ -201,6 +312,26 @@ class Managers(Case):
         self.new_manager("camera")
         self.rounds()
         self.assertEqual(self.merged()[1], ["First"])
+
+    def test_restarted_while_its_thread_is_gone_starts_nothing(self):
+        self.tickets(("First", {}))
+        self.engine.alive[1] = True
+        project, = self.store.all("SELECT * FROM projects")
+        self.engine.launch = lambda *given: None
+        self.engine.work_on(project)
+        self.t3.organize("thread-camera", "archive")
+        self.start()
+        self.rounds()
+        self.assertEqual(list(self.t3.all), ["thread-camera"])
+
+    def test_it_is_told_of_everything_that_waits_for_it(self):
+        self.t3.says("thread-camera", "Hello")
+        for number in range(30):
+            self.tell(f"Problem {number}.")
+        self.t3.ends("thread-camera")
+        self.rounds()
+        for number in range(30):
+            self.assertIn(f"- Problem {number}.", self.sent()[0])
 
     def tell(self, text="Look at this"):
         manager = self.store.one("SELECT * FROM managers WHERE name = 'camera'")

@@ -56,7 +56,8 @@ def sign_in(options):
 
 def restore(options):
     aside = storage.restore(options.data / "hq.db", options.backup)
-    print(f"Restored {options.backup}. Start hq with systemctl --user start hq.")
+    print(f"Restored {options.backup} in {options.data}. Start hq with systemctl --user start hq.")
+    print("Work that agents did since then stays in the folders under projects/*/work there, but hq no longer knows it.")
     if aside:
         print(f"What it replaced is in {aside}. Delete it once you don't need it.")
 

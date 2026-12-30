@@ -15,18 +15,23 @@ def result(job):
 class Step:
     """what: 'wait', 'start', 'merge', 'done' or 'stop'."""
 
-    def __init__(self, what, kind=None, why="", count=1, avoid=(), code=None, conflict=False):
+    def __init__(self, what, kind=None, why="", count=1, avoid=(), code=None):
         self.what, self.kind, self.why, self.count = what, kind, why, count
-        self.avoid, self.code, self.conflict = tuple(avoid), code, conflict
+        self.avoid, self.code = tuple(avoid), code
 
     def __repr__(self):
         return f"Step({self.what!r}, {self.kind!r}, {self.why!r}, count={self.count}, code={self.code!r})"
 
 
 def failed_rounds(jobs, since=0):
-    """How many versions of the code a review found bugs in. Two reviewers of one version are one round."""
-    return len({job["code"] for job in jobs if job["kind"] == "review" and job["started_at"] >= since
-                and (result(job) or {}).get("bugs")})
+    """How often work was handed back and a review found bugs in it. Two reviewers of the same are one round."""
+    found, work = set(), None
+    for job in jobs:
+        if job["kind"] in WORK:
+            work = job["id"]
+        elif job["kind"] == "review" and job["started_at"] >= since and (result(job) or {}).get("bugs"):
+            found.add(work)
+    return len(found)
 
 
 def next_step(ticket, jobs, notes):
@@ -60,9 +65,13 @@ def next_step(ticket, jobs, notes):
     if research:
         return Step("done")
     if found.get("conflicts"):
-        return Step("start", "fix", why="conflict", conflict=True)
+        return Step("start", "fix", why="conflict")
 
     code = last["code"]
+    if last_reason(jobs, last) == "bugs" and any(job["code"] == code and result(job) and result(job)["bugs"]
+                                                 for job in jobs if job["kind"] == "review" and job["id"] < last["id"]):
+        # The manager decides who is right. What it says then goes to the next reviewer too
+        return Step("stop", why=f"the agent changed nothing, since it thinks the review is wrong: {found['summary']}")
     after = jobs[jobs.index(last) + 1:]
     reviews = [job for job in after if job["kind"] == "review" and job["code"] == code]
     finished = [job for job in reviews if result(job) is not None]
@@ -85,7 +94,7 @@ def next_step(ticket, jobs, notes):
     if found and "merged" in found:
         return Step("done")
     if found and found.get("conflicts"):
-        return Step("start", "fix", why="conflict", conflict=True)
+        return Step("start", "fix", why="conflict")
     if found and "problem" in found:
         return Step("stop", why=found["problem"])
     if found and found.get("failures"):

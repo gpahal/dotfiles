@@ -186,6 +186,8 @@ Runs the agents of your managers, on Ubuntu **(script)**. A manager is a T3 Code
   systemctl --user start hq
   ```
 
+  New tickets then count from 10,000 higher, so no number is used twice.
+
 ## Privacy
 
 Turn off training by hand:

@@ -124,7 +124,7 @@ class Merging(Case):
         hook.write_text("#!/bin/sh\necho made > generated; git add generated\n")
         hook.chmod(0o755)
         self.hand_back(self.job(hooked, "review"), FINE)
-        self.assertIn("commit hook changed the code", self.acts()[-1])
+        self.assertIn("hook changed the code", self.acts()[-1])
         # This one would add it before anyone could tell
         hook.rename(hook.with_name("post-merge"))
         self.hand_back(self.job(plain, "review"), FINE)

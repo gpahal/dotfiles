@@ -1086,7 +1086,7 @@ class Engine:
                                   f"The {kind} of everything ended twice without a result. Another try comes in 2 hours")
             tasks = self.store.one("SELECT count(DISTINCT task_id) AS n FROM events WHERE project_id = ? AND kind = 'history' "
                                    "AND text LIKE 'Done:%' AND at >= ?", project["id"], since)["n"]
-            if now - (jobs[0]["started_at"] if jobs else merged[0]["ended_at"]) >= CHECK_EVERY or tasks >= CHECK_TASKS and not failed:
+            if now - (jobs[0]["started_at"] if jobs else min(ticket["ended_at"] for ticket in merged)) >= CHECK_EVERY or tasks >= CHECK_TASKS and not failed:
                 due.append((kind, ()))
         if due:
             self.repo(project).fetch()

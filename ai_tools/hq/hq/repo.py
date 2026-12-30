@@ -30,7 +30,9 @@ def git(*words, folder, check=True, seconds=SECONDS, hooks=False):
     for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
         env.pop(name, None)
     if not hooks:
-        env |= {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.hooksPath", "GIT_CONFIG_VALUE_0": "/dev/null"}
+        # Behind any that the environment brings
+        count = int(env.get("GIT_CONFIG_COUNT") or 0)
+        env |= {"GIT_CONFIG_COUNT": str(count + 1), f"GIT_CONFIG_KEY_{count}": "core.hooksPath", f"GIT_CONFIG_VALUE_{count}": "/dev/null"}
     try:
         done = subprocess.run(["git", *words], cwd=folder, env=env, capture_output=True, text=True, errors="replace",
                               timeout=seconds, stdin=subprocess.DEVNULL)
@@ -183,14 +185,15 @@ class Repo:
             return None, files
         if self.git("diff", "--cached", "--quiet", folder=folder, check=False).returncode == 0:
             return None, []
+        # Worked out from the two commits alone, so no hook has a part in it
+        reviewed = self.git("merge-tree", "--write-tree", f"refs/remotes/origin/{branch}", commit).split()[0]
         # With the owner's own settings, since this one is published: signed if they sign
-        reviewed = self.git("write-tree", folder=folder)
         try:
             self.git("commit", "--quiet", "-m", message, folder=folder, hooks=True)
         except Failed as error:
             raise Refused(f"the commit wasn't made: {error}") from None
         if self.git("rev-parse", "HEAD^{tree}", folder=folder) != reviewed:
-            raise Refused("the project's commit hook changed the code after the review. Have the ticket's agent run what that hook runs")
+            raise Refused("a Git hook changed the code after the review. Have the ticket's agent run what that hook runs")
         # What a hook left beside the commit would be tested, and never go live
         self.git("reset", "--hard", "--quiet", folder=folder)
         self.git("clean", "-ffdxq", folder=folder)
@@ -226,7 +229,7 @@ class Repo:
         """Deletes a pull request's branch, unless someone else pushed to it. False when the host won't."""
         there = self.there(branch)
         return there not in ours or self.git("push", f"--force-with-lease=refs/heads/{branch}:{there}", "origin",
-                                             f":refs/heads/{branch}", check=False).returncode == 0
+                                             f":refs/heads/{branch}", check=False, hooks=True).returncode == 0
 
     def keep(self, job, commit):
         self.git("update-ref", f"{SAVED}/{job}", commit)

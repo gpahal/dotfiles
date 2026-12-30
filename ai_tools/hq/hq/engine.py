@@ -494,11 +494,12 @@ class Engine:
     def squash(self, project, job, ticket):
         """The commit to publish. Without what was rolled back since the review, which the reviewer took for merged code."""
         repo, branch = self.repo(project), self.branch(project)
-        review = next(other for other in reversed(self.jobs(ticket["id"])) if other["kind"] == "review")
-        base = repo.kept(review["id"])
-        if base and not repo.contains(branch, base):
+        jobs = self.jobs(ticket["id"])
+        work = max(other["id"] for other in jobs if other["kind"] in steps.WORK)
+        bases = [repo.kept(other["id"]) for other in jobs if other["kind"] == "review" and other["id"] > work]
+        if not all(repo.contains(branch, base) for base in bases if base):
             raise repos.Refused(f"{branch} was rolled back after the review, and this ticket's code still has what was taken out")
-        return repo.squash(job["id"], review["code"], branch, self.message(ticket))
+        return repo.squash(job["id"], self.reviewed(ticket["id"]), branch, self.message(ticket))
 
     def reviewed(self, ticket):
         """The commit that was reviewed last."""
@@ -529,8 +530,11 @@ class Engine:
                 return prompts.full_tests(tickets)
             last, repo = self.last_check(project, "audit", before=job["id"]), self.repo(project)
             # After another branch was agreed on, the last one says nothing about this one
-            base = last["code"] if last and repo.contains(self.branch(project), last["code"]) else f"{tickets[0]['code']}^" if tickets else "HEAD"
-            return prompts.audit(tickets, repo.git("rev-parse", base))
+            if last and repo.contains(self.branch(project), last["code"]):
+                return prompts.audit(tickets, last["code"])
+            # Pull requests can merge in another order than they were opened in
+            before = [f"{ticket['code']}^" for ticket in tickets] or ["HEAD"]
+            return prompts.audit(tickets, repo.git("merge-base", "--octopus", *before))
         manager = self.manager_of(ticket)
         rules = [rule["text"] for rule in self.rules(manager)]
         notes = [note["text"] for note in self.notes(ticket["id"])]

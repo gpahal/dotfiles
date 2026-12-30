@@ -23,11 +23,14 @@ class Refused(Failed):
     """Git or the host said no to this very change, so trying again won't help."""
 
 
-def git(*words, folder, check=True, seconds=SECONDS):
+def git(*words, folder, check=True, seconds=SECONDS, hooks=False):
+    """Hooks run only on what is published. Anywhere else they could add what nobody reviewed."""
     env = os.environ | {"GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C", "GIT_EDITOR": "true"}
     # The shell's or a hook's own repo must not win over the folder
     for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
         env.pop(name, None)
+    if not hooks:
+        env |= {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.hooksPath", "GIT_CONFIG_VALUE_0": "/dev/null"}
     try:
         done = subprocess.run(["git", *words], cwd=folder, env=env, capture_output=True, text=True, errors="replace",
                               timeout=seconds, stdin=subprocess.DEVNULL)
@@ -109,8 +112,8 @@ class Repo:
         self.git("worktree", "prune", check=False)
 
     def _commit(self, folder, message):
-        # Never leaves this machine, so it needs no signature and no hooks
-        self.git("-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "--quiet", "--allow-empty",
+        # Never leaves this machine, so it needs no signature
+        self.git("-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty",
                  "-m", message, folder=folder)
 
     def merging(self, job):
@@ -129,7 +132,7 @@ class Repo:
 
     def _merge(self, folder, branch):
         """Merges the branch into the folder. Returns the files that conflict, and then leaves the merge open."""
-        done = self.git("-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "merge", "--no-edit", "--quiet",
+        done = self.git("-c", "commit.gpgsign=false", "merge", "--no-edit", "--quiet",
                         f"refs/remotes/origin/{branch}", folder=folder, check=False)
         if done.returncode == 0:
             return []
@@ -183,11 +186,14 @@ class Repo:
         # With the owner's own settings, since this one is published: signed if they sign
         reviewed = self.git("write-tree", folder=folder)
         try:
-            self.git("commit", "--quiet", "-m", message, folder=folder)
+            self.git("commit", "--quiet", "-m", message, folder=folder, hooks=True)
         except Failed as error:
             raise Refused(f"the commit wasn't made: {error}") from None
         if self.git("rev-parse", "HEAD^{tree}", folder=folder) != reviewed:
             raise Refused("the project's commit hook changed the code after the review. Have the ticket's agent run what that hook runs")
+        # What a hook left beside the commit would be tested, and never go live
+        self.git("reset", "--hard", "--quiet", folder=folder)
+        self.git("clean", "-ffdxq", folder=folder)
         made = self.git("rev-parse", "HEAD", folder=folder)
         self.keep(job, made)
         return made, []
@@ -198,7 +204,7 @@ class Repo:
         Refused means that the host said no. Anything else leaves open whether the push arrived, so
         the caller looks again later.
         """
-        done = self.git("push", *options, "origin", f"{commit}:refs/heads/{branch}", check=False)
+        done = self.git("push", *options, "origin", f"{commit}:refs/heads/{branch}", check=False, hooks=True)
         if done.returncode == 0:
             return True
         words = (done.stderr or done.stdout).strip()

@@ -177,6 +177,8 @@ class Case(unittest.TestCase):
         if hasattr(self, "store"):
             self.store.close()
         self.store = storage.Store(self.folder / "hq/hq.db", clock=lambda: self.at)
+        # No test cuts the power, and waiting for a busy disk makes them take 20 times as long
+        self.store._db.execute("PRAGMA synchronous = OFF")
         if not hasattr(self, "closing"):
             self.closing = True
             self.addCleanup(lambda: self.store.close())

@@ -102,6 +102,7 @@ In `~/.codex/config.toml` **(script)**:
 - **Model.** `gpt-6.2-sol` at high effort, with concise output.
 - **Permissions.** No prompts in the workspace; anything else goes to a reviewer agent. The sandbox has no network unless you set it under `[sandbox_workspace_write]`.
 - **Status line.** Model and effort, directory, branch, and context used.
+- **Skills.** Codex sees each skill's description, not only its name, so it can pick the right one.
 - **Trusted folders.** `~/Dev` and each git repo in it, as for [Claude Code](#settings). A repo you marked untrusted stays untrusted.
 - **Rewrite.** Needs yq 4.54.1 or later. The step leaves the file alone if yq would change another value or drop a full-line comment.
 
@@ -171,7 +172,9 @@ Auto-pull fast-forwards a project's main checkout only while it's on the default
 Runs the agents of your managers, on Ubuntu **(script)**. A manager is a T3 Code thread you talk to about one area of a project. It plans with you, sends agents to do the work, and comes back when it needs you or when something is done. [Try it](./skills/EXAMPLES.md#a-manager-for-one-area).
 
 - **Managers.** Type `/manager camera` in a T3 Code thread on the desktop. The thread is renamed and pinned, and the panel opens beside it. Use one per area, and as many as you like. `/manager off` turns it off and keeps its rules and notes. `/manager delete` deletes everything of its own after asking you once, and never merged code. In any other thread, say "give this to the camera manager".
-- **Work.** One agent builds and tests a change, and a model of another company reviews it. Bugs go back to an agent, for at most three rounds. `hq` then merges the ticket into the development branch, or opens a pull request. After 2 hours or 20 finished requests, one agent runs all of the project's tests while another reads what merged as a whole. Where merging deploys, all tests run first and the manager asks you.
+- **Work.** One agent builds and tests a change, and a model of another company reviews it. A critical or big change gets two reviewers of two other companies. Bugs go back to an agent, for at most three rounds. The [skills](#skills) work as in any other thread, but agents do the commands, research, building, testing and review.
+- **Getting it in.** As the "Delivery" section of the repo's `AGENTS.md` says, and as you confirmed once, `hq` merges into the development branch or opens a pull request. On a pull request it sends failed checks and comments back to an agent, and tells you when it's ready. It merges one only if you say so. "Just review pull request 12", "go on with my branch" and "don't publish it" work too. Code that others wrote runs only after your yes, and code from a fork never.
+- **Bigger checks.** After 2 hours or 20 finished requests, one agent runs all of the project's tests while another reads what merged as a whole. Where merging deploys, all tests run first and the manager asks you.
 - **Panel.** `https://<machine>.<tailnet>.ts.net:8444`, on any device on the tailnet, and never on the internet. It is only for looking, so it has no password.
 - **Rules.** Say "from now on, never touch the old camera" in a manager's thread. It answers "Saved as a rule: …", and gets your words again with every message. A rule for every thread belongs in `AGENTS.md`.
 - **Models.** [`hq/models.json`](./hq/hq/models.json) says which model does which job, best first. At most 16 agents work for one manager.
@@ -205,9 +208,9 @@ The script turns off Claude Code's error reporting, surveys, and feedback, Codex
 
 ## Skills
 
-[`skills`](./skills/README.md) covers four workflows. [Follow the examples](./skills/EXAMPLES.md) to plan and build a feature, improve a metric, review code or deliver a PR. Utilities come last.
+[`skills`](./skills/README.md) has 13, to build, deliver, review, find out, clean up and think. [The examples](./skills/EXAMPLES.md) show how to ask for each.
 
-The `skills` step copies each into `~/.agents/skills` and links it from `~/.claude/skills`, `~/.claude-backup/skills`, and `~/.gemini/config/skills` **(script)**, deleting every other entry in them except dot-entries and Claude Code's `synced`. `--status` lists what it would delete. Edit skills in the repo and re-run the step. `code-review` replaces Claude Code's bundled one, and supports a council or a review loop on request. Outside T3 sign in to each selected CLI (`claude`, `codex` or `agy`).
+The `skills` step copies each into `~/.agents/skills` and links it from `~/.claude/skills`, `~/.claude-backup/skills`, and `~/.gemini/config/skills` **(script)**, deleting every other entry in them except dot-entries and Claude Code's `synced`. `--status` lists what it would delete. Edit skills in the repo and re-run the step. `code-review` replaces Claude Code's bundled one, and can ask reviewers from other companies. Outside T3 Code sign in to each selected CLI (`claude`, `codex` or `agy`).
 
 ## Ubuntu
 

@@ -1,12 +1,14 @@
 ---
 name: catch-up
-description: Summarize progress since my last message and pending decisions.
+description: Sums up what happened since my last message and what needs my decision.
 ---
 
-Summarize since the user's previous message. Change nothing. Check counts, PRs, checks and worker reports against available evidence without launching jobs. Mark unknowns. In a manager's thread, `hq`'s `catch_up` tool has what happened since then.
+# Catch up
 
-1. Lead with what needs the user or say nothing does.
-2. Under 100 words, give one line per request with its result and status. Include work you can finish yourself. Omit operational detail unless needed to act.
-3. Group every pending choice, approval, irreversible step and access blocker by decision, riskiest first. In about 30 words each, recommend an option, give evidence and risk, and state each alternative's gain and cost. Never invent missing facts.
+Change nothing. Check what you report against Git, the pull requests, the checks and the agents' reports, and say what you couldn't check. In a manager's thread, start with `hq`'s `catch_up` tool.
 
-If nothing happened and nothing waits, say so and stop.
+1. Start with what needs the owner, or say that nothing does.
+2. Then give one line for each request, with its result and state, in under 100 words together. Leave out what they can't act on.
+3. Ask for the open decisions through the question tool, riskiest first, each with your recommendation and what every option gains and costs.
+
+If nothing happened, say just that.

@@ -2,63 +2,60 @@
 
 Agent skills for Claude Code, Codex, and Antigravity: [engineering](./engineering/README.md) and [productivity](./productivity/README.md). `bash setup.sh skills` installs them ([details](../README.md#skills)).
 
-| You want to | Ask for | Where it stops |
+Say what you want in your own words. There are no flags: "deliver this and also merge" works. Agents pick the skill themselves, or you name it: `/name` in Claude Code, `$name` in Codex.
+
+| You want to | Skill | Where it stops |
 | --- | --- | --- |
-| See a change before building it | [feature](engineering/feature/SKILL.md) | A visual plan. Ask to build for local edits and verification. |
-| Improve a measurable result | [improve](engineering/improve/SKILL.md) | The target, a blocker, two consecutive misses or five attempts by default. |
-| Find bugs | [code-review](engineering/code-review/SKILL.md) | A ranked report. Ask for council, repeated rounds, fixes or posting separately. |
-| Take work through a PR | [deliver](engineering/deliver/SKILL.md) | A ready PR or a named blocker. Merging requires an explicit request. |
+| Plan, build or fix something | [feature](engineering/feature/SKILL.md) | An idea ends at the plan. A request to build ends delivered. |
+| Get finished work into the repo | [deliver](engineering/deliver/SKILL.md) | On the development branch, or at a pull request that is ready to merge. |
+| Find bugs | [code-review](engineering/code-review/SKILL.md) | A ranked list. Ask to have them fixed or posted. |
+| Find out why something breaks | [diagnose](engineering/diagnose/SKILL.md) | The cause, with evidence. |
+| Reach a number, or stop a repeated mistake | [improve](engineering/improve/SKILL.md) | The goal, two misses in a row, or five tries. |
+| Get an answer with sources | [research](engineering/research/SKILL.md) | The answer. |
+| Clean up tests, code or docs | [clean-tests](engineering/clean-tests/SKILL.md), [clean-code](engineering/clean-code/SKILL.md), [clean-docs](engineering/clean-docs/SKILL.md) | A plan you pick from. What you pick ends delivered. |
+| Think a plan through | [grill](productivity/grill/SKILL.md) | The decisions. |
+| See what you missed | [catch-up](productivity/catch-up/SKILL.md) | What needs you. |
+| Make text easier to read | [unslop](productivity/unslop/SKILL.md) | The text. |
 
-[Follow the example conversations](./EXAMPLES.md) or use any utility on its own. Claude Code uses `/name` and Codex uses `$name`. Use `deliver` for this workflow. Claude's built-in `/ship` stays separate.
+[Example conversations](./EXAMPLES.md) show each one.
 
-For lasting work on one area of a project, type `/manager camera` (`$manager camera` in Codex) in a T3 Code thread on the desktop. That thread becomes the [manager](productivity/manager/SKILL.md) you talk to. It plans, and [`hq`](../README.md#hq) runs its agents and merges what they finish. [Try the conversation](./EXAMPLES.md#a-manager-for-one-area).
+## How work gets into a repo
 
-## Migrating old requests
+Each repo's root `AGENTS.md` has a "Delivery" section: its development branch, whether changes get there by direct merge or by pull request, and whether merging deploys. If it's missing, the agent asks you once and adds it.
 
-| Previous command | What to ask now |
+| The repo uses | A request to build or deliver ends with |
 | --- | --- |
-| `to-spec` | Plan the change, or plan fixes for the accepted findings. |
-| `architect` | Compare module boundaries for this plan. |
-| `to-tickets` | Split the plan into tickets with dependencies. |
-| `build` | Implement the saved plan by slug. |
-| `autopilot` | Reduce startup time below 300 ms. Try five changes at most. Request delivery separately after the run. |
-| `retro` | Find recurring mistakes in this repo this week and replay them. |
-| `trim-agent-docs` | Shorten AGENTS.md with blind comparisons. |
-| `code-review-council` | Ask the council to review this plan. |
-| `code-review-loop` | Review with the other model family until findings are settled. |
-| `code-review-council-loop` | Ask the council to review and fix until everyone approves. |
-| `ship` | Deliver this change through ready. |
-| `land` | Deliver and squash-merge this change. |
+| Direct merges | The change squashed into the development branch and pushed |
+| Pull requests | A pull request that is ready to merge. Say "also merge" to have it merged. |
 
-For individual utilities, `best-of` becomes `internal-compare-solutions`, `decisions` becomes `internal-audit-decisions` and `simpler` becomes `internal-simplify-explanation`. Add `internal-` to the nine other helper names in [Utilities](./EXAMPLES.md#utilities). Research, diagnosis, interviews, history, catch-up and handoffs keep their names.
+A merge that deploys always waits for your yes. "Just plan" and "keep it local" stop earlier.
+
+One reviewer from another company checks each change. Two do, from two other companies, when it is critical (such as sign-in, money, data or deployment) or big (over about 500 changed lines or several parts of the system).
+
+## Managers
+
+For lasting work on one area of a project, type `/manager camera` (`$manager camera` in Codex) in a T3 Code thread on the desktop. That thread becomes the [manager](productivity/manager/SKILL.md) you talk to. The skills do the same there, but the manager only talks, plans and decides. [`hq`](../README.md#hq) starts agents that do the research, building, testing and review. [Try the conversation](./EXAMPLES.md#a-manager-for-one-area).
 
 ## Scratch files
 
-Skills that write documents put them in `.scratch/` at the repo root, which the global gitignore ignores. Keep run logs private. Share individual plans only after reviewing their contents.
+Skills save plans and reports in `.scratch/` at the repo root, which the global gitignore ignores.
 
 ```
 .scratch/
-  research/<research-slug>.md       # research
-  handoffs/<conversation-slug>.md   # handoff
-  <feature-slug>/
-    SPEC.md                         # feature plan and checks
-    DESIGN.md                       # optional boundary design
-    design/candidates/<n>/          # optional boundary design
-    tickets/<NN>-<ticket-slug>.md   # optional feature tickets
-  runs/improve-<run-id>.tsv         # one per improvement run
-  runs/<branch-slug>.tsv            # delivery and legacy logs
+  <feature>/SPEC.md             # plan, with DESIGN.md and tickets/ when needed
+  <clean-tests|clean-code|clean-docs>/PLAN.md
+  research/<question>.md
+  runs/improve-<name>.md        # each try, with its numbers
 ```
-
-Run logs live in the main checkout. In branch mode, `feature` creates worktrees with `git wt` ([Code layout](../../README.md#code-layout)).
 
 ## Acknowledgements
 
 Most skills are modified copies from these repos, used under the MIT License. Licenses are in [`THIRD_PARTY_LICENSES`](./THIRD_PARTY_LICENSES) and each copied skill's `LICENSE`.
 
-- [mattpocock/skills](https://github.com/mattpocock/skills) by [Matt Pocock](https://github.com/mattpocock): feature (upstream `implement`, `to-spec` and `to-tickets`), diagnose (upstream `diagnosing-bugs`), grill (upstream `grilling`), handoff, research, improve (upstream `retro`), internal-simplify-explanation (upstream `wait-what`), internal-spec-check (upstream `code-review`), internal-tdd, internal-walkthrough (upstream `wizard`), and internal-write-agent-docs (upstream `writing-for-agents`)
-- [cursor/plugins/pstack](https://github.com/cursor/plugins/tree/main/pstack) by [poteto](https://x.com/poteto): feature (upstream `architect`), improve (upstream `figure-it-out`, `no-prose` and the `autonomous-run` and `hillclimb` playbooks), internal-compare-solutions (upstream `arena`), catch-up (upstream `ketchup`), code-review (upstream `interrogate`), internal-audit-decisions (upstream `show-me-your-work`), internal-simplify-explanation (upstream `bro`), internal-unslop, why, and internal-write-docs (upstream `technical-writing`)
-- [t3dotgg/tstack](https://github.com/t3dotgg/tstack) by [Theo Browne](https://github.com/t3dotgg): internal-babysit-pr, code-review (upstream `sol-loop`), deliver (upstream `full-send` and `full-stop`), and internal-open-pr (upstream `file-pr`)
+- [mattpocock/skills](https://github.com/mattpocock/skills) by [Matt Pocock](https://github.com/mattpocock): feature (upstream `implement`, `to-spec` and `to-tickets`), diagnose (upstream `diagnosing-bugs`), grill (upstream `grilling`), research, improve (upstream `retro`), clean-tests (upstream `tdd`), clean-code (ideas from upstream `improve-codebase-architecture`), and clean-docs (upstream `writing-for-agents`)
+- [cursor/plugins/pstack](https://github.com/cursor/plugins/tree/main/pstack) by [poteto](https://x.com/poteto): feature (upstream `architect`), improve (upstream `figure-it-out` and the `autonomous-run` and `hillclimb` playbooks), catch-up (upstream `ketchup`), code-review (upstream `interrogate`), research (upstream `why`), clean-docs (upstream `technical-writing`), and unslop
+- [t3dotgg/tstack](https://github.com/t3dotgg/tstack) by [Theo Browne](https://github.com/t3dotgg): code-review (upstream `sol-loop`), and deliver (upstream `full-send`, `full-stop`, `file-pr` and `babysit-pr`)
 
-code-review adapts OpenAI Codex's review prompt, used under the Apache License 2.0 (in `THIRD_PARTY_LICENSES`). internal-fix-docs is original to this repo.
+code-review adapts OpenAI Codex's review prompt, used under the Apache License 2.0 (in `THIRD_PARTY_LICENSES`).
 
 Thank you, Matt, poteto, and Theo!

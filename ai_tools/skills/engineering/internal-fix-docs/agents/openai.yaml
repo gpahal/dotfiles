@@ -1,3 +1,0 @@
-interface:
-  display_name: "Internal Fix Docs"
-  short_description: "Audit documentation against code and fix drift on request"

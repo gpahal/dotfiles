@@ -33,6 +33,12 @@ A step that breaks a rule says why in its header, as `homebrew/install.sh` does.
 - Before writing a test, read the headers of `tests/lib.sh`, `tests/sentinels.sh`, and `tests/run.sh`.
 - `DOTFILES_ASSUME_YES=1` and `DOTFILES_SSH_KEY_ONLY=1` act only where `systemd-detect-virt -q` succeeds, so a test that sets them stubs it or replaces `on_test_machine`.
 
+## Delivery
+
+- Development branch: `main`.
+- Changes reach it by pull request, squash-merged once CI passes.
+- Merging deploys: no. Each machine changes only when its owner runs `setup.sh`.
+
 ## Docs
 
 Docs change with the code, in the same commit; `just check` catches most drift. By hand:
@@ -44,7 +50,7 @@ Docs change with the code, in the same commit; `just check` catches most drift. 
 - A version pinned in the repo: `scripts/upgrade-repo.sh`, so `upgrade` reports it, and "Updating the repo's pins" in README.
 - A key added to `scripts/claude-settings-keys.txt`: check it against Claude Code first.
 
-READMEs say what a user does and sees; how a step handles a case goes in a comment or a test. Run prose through `internal-unslop`.
+READMEs say what a user does and sees; how a step handles a case goes in a comment or a test. Run prose through `unslop`.
 
 ## Manual steps
 
@@ -54,4 +60,4 @@ A manual step is the last resort. Automate in a step what a script can do. If an
 
 ## Skills
 
-Load `internal-write-agent-docs` before editing a skill or this file. Most skills are modified upstream copies (see the skills README's Acknowledgements), so port upstream diffs by hand, keep our changes, and then move the commit in `ai_tools/skills/upstream.lock`. The `skills` step deletes every entry in `~/.agents/skills`, `~/.claude/skills`, `~/.claude-backup/skills`, and `~/.gemini/config/skills` it didn't install, apart from Claude Code's `synced` and dot-entries.
+Load `clean-docs` before editing a skill or this file. Most skills are modified upstream copies (see the skills README's Acknowledgements), so port upstream diffs by hand, keep our changes, and then move the commit in `ai_tools/skills/upstream.lock`. The `skills` step deletes every entry in `~/.agents/skills`, `~/.claude/skills`, `~/.claude-backup/skills`, and `~/.gemini/config/skills` it didn't install, apart from Claude Code's `synced` and dot-entries.

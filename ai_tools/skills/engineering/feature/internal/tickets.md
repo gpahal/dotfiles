@@ -1,20 +1,20 @@
-# Tickets and resume
+# Split into tickets
 
-For a requested breakdown show the numbered end-to-end slices. Put blockers first and settle material choices with the normal question rules. Save each new ticket as `.scratch/<slug>/tickets/<NN>-<ticket-slug>.md`, starting at 01. Preserve existing files and statuses.
+Save each as `.scratch/<slug>/tickets/<NN>-<name>.md`:
 
 ```md
 # <NN>: <Title>
 
-**What to build:** <observable behavior>
+**Build:** <what someone can see working afterwards>
+**Waits for:** <ticket numbers, or none>
+**Status:** ready | in progress | blocked: <why> | done
 
-**Blocked by:** <ticket numbers or titles, or None (can start immediately)>
-
-**Status:** ready
-
-- [ ] <acceptance criterion>
+- [ ] <how to tell it works>
 ```
 
-1. Resolve numbers and titles against all tickets. Prioritize these checks before implementation. Before edits, report ambiguous or missing dependencies and cycles with the faulty edges. Resolve them with the user.
-2. On resume verify progress against files, tests and recorded evidence, even for completed tickets. For a branch run inspect [integration state](branches.md) first. Resume partial work in place. Return unfinished tickets with no remaining work in progress to `ready`. Reopen stale completions and recheck their dependents.
-3. Start only `ready` tickets whose dependencies are `done`. Mark each `in-progress`. Check off each verified criterion. Mark `done` only when integrated and passing.
-4. For an obstacle mark `blocked` with a **Blocker:** line and preserve partial work. Continue independent work only if isolated from it. When nothing else can proceed, ask about unresolved blockers together. Resume resolved tickets, report any left blocked and their dependents. Never describe a partial build as complete.
+- Make each a slice that works from end to end. Two tickets that change the same code wait for each other or become one.
+- Build ready tickets in order. Give independent ones to parallel agents, each in its own worktree on a branch from the feature's branch. Squash each back as `<NN>: <title>`, and run the shared checks once on the result.
+- Mark a ticket done only when it is merged into the feature's branch and passes.
+- When you resume, check statuses against the code and Git history first. Reopen what no longer holds.
+- When a ticket is blocked, go on with the others, then ask about all blockers together.
+- Deliver the whole feature at the end, unless the owner wants each ticket on its own.

@@ -24,13 +24,21 @@ class Models:
         """Who wrote the code. An agent that didn't finish leaves code too, and one that never started none."""
         return {self.company(job["model"]) for job in jobs if job["kind"] in KINDS_THAT_WRITE and job["thread_id"]}
 
-    def pick(self, kind, limits, wrote=(), avoid=(), turn=0):
+    @staticmethod
+    def named(text):
+        """The companies that a commit's authors name, such as 'Claude Opus <noreply@anthropic.com>'."""
+        words = {"claude": "Anthropic", "anthropic": "Anthropic", "codex": "OpenAI", "openai": "OpenAI", "gemini": "Google", "antigravity": "Google"}
+        return {company for word, company in words.items() if word in text.lower()}
+
+    def pick(self, kind, limits, wrote=(), avoid=(), turn=0, reviewers=1):
         """The model for a job as 'name on provider', or None while none is free.
 
         wrote are the companies whose code is in the ticket, and avoid the models that just failed at
-        this very step or are already reviewing it. turn moves the audit to the next choice.
+        this very step. For a second reviewer, wrote also has the first one's company. reviewers is how
+        many the ticket needs, each of another company. turn moves the audit to the next choice.
         """
         choices = self.jobs[kind]
+        companies = len({model["company"] for model in self.models.values()})
         if turn:
             choices = choices[turn % len(choices):] + choices[:turn % len(choices)]
         for equal in choices:
@@ -39,8 +47,8 @@ class Models:
                 model = self.models[name]
                 if kind == "review" and model["company"] in wrote:
                     continue
-                # A third company writing would leave nobody to review
-                if kind in KINDS_THAT_WRITE and len(set(wrote) | {model["company"]}) > 2:
+                # One more company writing would leave too few to review
+                if kind in KINDS_THAT_WRITE and len(set(wrote) | {model["company"]}) > companies - reviewers:
                     continue
                 for provider in model["on"]:
                     used = f"{name} on {provider}"

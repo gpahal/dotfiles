@@ -1,3 +1,3 @@
 interface:
   display_name: "Improve"
-  short_description: "Try bounded changes and keep measured gains"
+  short_description: "Work toward a number and keep only measured gains"

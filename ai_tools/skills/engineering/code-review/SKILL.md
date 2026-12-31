@@ -1,19 +1,23 @@
 ---
 name: code-review
-description: Find and rank bugs in code, a diff or PR. Review plans on request. Assess merge readiness without publishing.
-argument-hint: "[deep] [scope] [--council] [--loop] [--proof] [--fix] [--comment]"
+description: Finds and ranks bugs in code, a diff, a pull request or a plan, alone or with independent reviewers from other companies. Fixes or posts them on request.
+argument-hint: "[what to review, by whom, and whether to fix or comment]"
 ---
 
 # Code review
 
-Review once, locally and read-only by default. Resolve paths from this skill directory. Use the original request, including plain language. Require explicit intent for each option. Full delivery includes `--council --loop --fix`. A readiness question authorizes assessment only.
+Report only, unless asked to fix or to post. Review by yourself, unless the request or the calling skill wants an independent reviewer, a council, a second opinion or a named model: then follow [independent reviewers](references/council.md).
 
-1. Resolve [scope](references/scope.md) and intent. For a supplied snapshot use only its frozen inputs. Otherwise infer intent from the request, PR, commits and applicable plan. For a plan review pin the exact text, assumptions and intended outcome. Ask if intent is unclear.
-2. Before any delegation, execution or proof apply [trust](references/trust.md). For `--council`, `--loop`, named reviewers or `--proof` follow [reviewers](references/council.md). Use [rounds](references/rounds.md) only for a loop. Proof also requires [guarded runs](references/proof.md).
-3. Read each hunk with its callers, tests and applicable rules. For plans check dependencies, feasibility and verification. Go deep on request or for large or high-risk changes such as auth, concurrency, migrations and public APIs. Split the search by risk and try to disprove each finding in a fresh pass. Only explicit `deep` authorizes separate read-only agents for those passes, subject to trust and reviewer rules. Otherwise work locally.
-4. Check each finding against the code. Give scope, then reproducible defects first, most serious first in each group. Include path and line, trigger, consequence, reproduction, suggested fix and any rule citation. Mark blockers. Use one findings-tool call if available. Say “No findings” for a clean pass. State readiness, evidence and gaps. Follow proof reporting when requested.
+**What to review.** What the user names: a pull request, commit, range, files, `staged` or the whole repo. By default, everything since the branch left the development branch, with uncommitted and new files. On the development branch itself, uncommitted work and unpushed commits. Skip generated and vendored files. Say in one line what you review, against which base. Leave the user's checkout as it is: to read a version that isn't checked out, fetch it and run `scripts/materialize-head.sh <temporary folder> <commit>`.
 
-## Explicit actions
+**How to review.**
 
-- `--fix` applies the smallest accepted fixes after a pass or between rounds. Stay in scope. Freeze again and recheck trust before running relevant tests and report remaining issues. Leave edits uncommitted unless authorized. A remote PR needs a matching checkout. Changing plan text requires permission to edit that plan.
-- `--comment` posts one review on the verified PR head. Recheck it first. Put findings outside the current hunks in the body. Use `pull_request_review` with verdict `comment` in T3, otherwise `gh api repos/{owner}/{repo}/pulls/<n>/reviews --method POST --input <file>`. Never post stale findings.
+1. Learn what the change is for, from the request, the plan, the pull request or the commits, and which rule files apply.
+2. Read each change with its callers and tests. Spend the most time where a mistake costs the most.
+3. Look for bugs, for missing or extra behavior compared with the plan, and for broken rules. Use the change in at least one realistic way its tests don't cover.
+4. Judge the tests: a likely mistake that no test would catch, and a new test that checks nothing the others don't.
+5. Try to disprove each finding before you report it. Drop taste, and whatever was wrong before the change.
+
+**What to report.** Findings, most serious first. For each: the place, what triggers it, what goes wrong, how you showed it and the smallest fix. Mark those that must be fixed before merging. Say so if there are none. End with what you didn't check.
+
+**To fix,** make the smallest fix for each finding you confirmed, and rerun the affected checks. **To comment,** post one review on the pull request, after checking that its head is still the commit you reviewed.

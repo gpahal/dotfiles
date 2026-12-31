@@ -125,6 +125,8 @@ codex_settings() {
     codex_set .sandbox_mode '"workspace-write"'
     codex_set .analytics.enabled 'false'
     codex_set .feedback.enabled 'false'
+    # Codex lists skills by name alone otherwise, so it would miss which one fits a request
+    codex_set .features.omit_skill_descriptions 'false'
     if is_ubuntu; then
         # Over SSH the GNOME keyring stays locked until a desk login
         codex_set .mcp_oauth_credentials_store '"file"'

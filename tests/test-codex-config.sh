@@ -76,7 +76,7 @@ path = "/b/SKILL.md"
 enabled = true
 EOF_CONFIG
 step_keys='del(.model_reasoning_effort, .model_verbosity, .model_reasoning_summary, .approval_policy,
-    .approvals_reviewer, .sandbox_mode, .analytics, .feedback, .tui.status_line,
+    .approvals_reviewer, .sandbox_mode, .analytics, .feedback, .features, .tui.status_line,
     .tui.notification_method, .mcp_oauth_credentials_store, .desktop)'
 before="$(yq -p toml -o json -I=0 "$step_keys | sort_keys(..)" "$CODEX_CONFIG")"
 assert_exit 0 configure_codex

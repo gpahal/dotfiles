@@ -227,6 +227,14 @@ class Repo:
         self.keep(job, made)
         return made, []
 
+    def on_top(self, job, commit, branch):
+        """The work with the branch's newest merged in, as (commit, conflicting files), for a pull request that was
+        there before. It goes on from what is on that one, so nobody's commits are overwritten."""
+        folder = self.open_worktree(job, commit)
+        self.git("checkout", "--detach", "--force", commit, folder=folder)
+        made, files = self.bring_in(job, branch)
+        return (None, files) if files else (made, [])
+
     def push(self, commit, branch, *options):
         """Whether the branch took the commit. False when it had moved, which is no failure.
 

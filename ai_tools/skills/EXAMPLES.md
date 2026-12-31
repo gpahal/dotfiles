@@ -1,100 +1,80 @@
 # Skill examples
 
-Use plain language or type `/name` in Claude Code and `$name` in Codex. Send each message separately.
+Say it in your own words, or start with `/name` in Claude Code and `$name` in Codex. Send each message separately.
 
-## Feature
+## Build and deliver
 
-Start empty or include the idea in the first message.
-
-```text
-/feature
-```
-
-The agent asks what you want to build. Describe the outcome.
+An idea gets you a plan. "Build it" gets it built, reviewed and into the repo.
 
 ```text
-Plan a Needs me filter in the PR inbox. I want to see reviews I owe.
-```
-
-If asked about drafts, answer once. Check the sketch, including what happens when the queue is empty.
-
-```text
-Exclude drafts and completed reviews.
+/feature a filter in the PR inbox for reviews I owe
+Exclude drafts.
 Build it.
 ```
 
-Expect a local change and evidence for each goal. These are separate shortcuts for planning, resuming a saved plan and fixing a clear bug.
+A clear fix needs no plan.
 
 ```text
-/feature Plan a filter for outstanding reviews, no grilling
-/feature build pr-inbox
-/feature Fix the filter showing drafts. Only non-draft PRs awaiting my review should appear.
+/feature fix the filter showing drafts
 ```
 
-## Improve
-
-Start with one goal. The agent checks what it can measure and asks only about missing limits that matter.
+Stop earlier or go further by saying so.
 
 ```text
-/improve Speed up the tests.
-```
-
-Give the target and what must stay the same.
-
-```text
-Get the median under 30 seconds on this machine. Keep every check. Only edit the runner. Five attempts max.
-```
-
-The run starts now. You get the baseline, final measurement, kept changes, stop reason and log path. Nothing runs later. You can also ask for a retrospective or a shorter instruction file.
-
-```text
-/improve Find repeated failures in this week's repo sessions. Report only.
-/improve Shorten AGENTS.md with blind comparisons. Ask before using another provider.
-```
-
-## Code review
-
-Start with one read-only pass. You'll get the scope, findings, evidence and gaps.
-
-```text
-/code-review uncommitted
-```
-
-For a consequential change, ask independent reviewers to verify each fix. This sends trusted inputs to two reviewers from companies other than your agent's and leaves fixes local.
-
-```text
-/code-review --council --loop --fix since main
-```
-
-Use `--loop` alone for one other model family. Add `--proof` to require guarded reproductions. To post findings on a PR, ask explicitly.
-
-```text
-/code-review deep #482 --comment
-```
-
-## Deliver
-
-Start with a read-only question if you just want an assessment.
-
-```text
-Is this ready to ship?
-```
-
-When you're ready to publish, the next message authorizes commits, review with fixes, push, opening the PR and monitoring it. Expect a link, check results and any remaining blocker.
-
-```text
+/feature build the saved pr-inbox plan, but keep it local
 /deliver
+/deliver this and also merge
+/deliver only open the PR
+Is this ready to merge?
 ```
 
-To authorize a squash merge once the gates pass, use this instead.
+## Review
+
+You get a ranked list. Nothing changes unless you ask.
 
 ```text
-/deliver --merge
+/code-review
+/code-review PR 482 with a council, and post the findings
+/code-review my plan, with Astra
+/code-review since main and fix what you find
 ```
 
-## Utilities
+## Clean up
 
-### A manager for one area
+Each looks first, shows you a plan with numbered items, and asks which to do. Then it makes the changes and delivers them. Add "plan only" to stop there.
+
+```text
+/clean-tests
+/clean-code the billing package
+/clean-docs plan only
+Clean up this repo.
+```
+
+clean-docs also writes.
+
+```text
+/clean-docs write the README section for the new export command
+```
+
+## Find out
+
+```text
+/diagnose checkout sometimes returns a 500 after the deploy
+/research does Postgres 17 logical replication copy sequences?
+/research why does the upload client retry 7 times?
+/improve get the tests under 30 seconds on this machine, keep every check
+/improve find mistakes agents repeated in this repo this week, report only
+```
+
+## Think and read
+
+```text
+/grill my plan to move sessions from cookies to tokens
+/catch-up
+/unslop the PR description
+```
+
+## A manager for one area
 
 In a T3 Code thread on the desktop, type the first line. Use `$manager` in Codex. Send the others whenever you like, while work goes on.
 
@@ -102,39 +82,14 @@ In a T3 Code thread on the desktop, type the first line. Use `$manager` in Codex
 /manager camera
 Fix the flicker at start, and find out if we can read two cameras at once.
 From now on, never touch the old camera.
-Do the two cameras first.
+Clean up the camera's tests.
 What's running, and when is it done?
 ```
 
-It writes down each request, asks its questions in the chat, and starts agents. A panel beside the chat shows what each one does and how long it still takes. You get one message for each finished request, with what changed and how it was checked. `/catch-up` tells you what you missed.
+It writes down each request, asks its questions in the chat, and starts agents. For a cleanup, an agent looks first and the manager brings you the plan. A panel beside the chat shows what each agent does and how long it still takes. You get one message for each finished request, with what changed and how it was checked. `/catch-up` tells you what you missed.
 
 ```text
 /manager off
 ```
 
 If work is open, it asks whether to finish or cancel it. `/manager camera` in any thread brings the manager back with its rules and notes. [hq](../README.md#hq) has the details.
-
-### Individual tools
-
-Use each independently. Opening a PR stops after publication. Watching a PR alone never starts full delivery.
-
-```text
-/research does Postgres 17 logical replication copy sequences?
-/grill my plan to move sessions from cookies to tokens
-/internal-compare-solutions 3 design the cache key format
-/internal-tdd add retry with backoff to the upload client
-/internal-spec-check .scratch/rate-limiter/SPEC.md
-/internal-open-pr
-/internal-babysit-pr #482
-/diagnose checkout sometimes returns a 500 after the deploy
-/why does the upload client retry 7 times?
-/internal-fix-docs since main
-/internal-walkthrough set up Stripe keys and the CI secrets for this repo
-/internal-write-docs write the README section for the new export command
-/internal-unslop the PR description
-/internal-write-agent-docs tighten AGENTS.md
-/catch-up
-/internal-simplify-explanation
-/internal-audit-decisions since the last commit
-/handoff the migration is half done, next session finishes the backfill
-```

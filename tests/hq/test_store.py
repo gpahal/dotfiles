@@ -38,6 +38,21 @@ class Backups(unittest.TestCase):
         self.assertRaises(Refused, self.back_up_later)
         self.assertEqual(sorted(self.store.backups.iterdir()), backups[1:])
 
+    def test_an_older_database_gets_the_new_columns_and_keeps_its_tickets(self):
+        manager = self.store.add("managers", project_id=self.project, name="camera")
+        task = self.store.add("tasks", manager_id=manager, title="It is done", state="open")
+        ticket = self.store.add("tickets", task_id=task, title="Two", body="Why.", waits_for="[]", place=1, guess=5, state="open")
+        self.store.close()
+        old = sqlite3.connect(self.path)
+        for column in ("stop", "start", "start_code"):
+            old.execute(f"ALTER TABLE tickets DROP COLUMN {column}")
+        old.execute("PRAGMA user_version = 1")
+        old.commit()
+        old.close()
+        self.store = self.open()
+        found = self.store.get("tickets", ticket)
+        self.assertEqual((found["title"], found["stop"], found["start"]), ("Two", None, None))
+
     def test_a_restore_keeps_what_it_replaces_and_never_reuses_a_number(self):
         self.store.event("note", "one", self.project)
         backup = self.store.back_up()

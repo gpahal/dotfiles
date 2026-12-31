@@ -2,18 +2,14 @@
 
 ## Model-invoked
 
-Ask in plain language or invoke by name. Each command checks its own permissions.
+Ask in plain language, or by name.
 
-- **[code-review](./code-review/SKILL.md)** Find and rank bugs in code, a diff or PR. Review plans on request. Assess merge readiness without publishing.
-- **[deliver](./deliver/SKILL.md)** Take a change through review, PR creation and monitoring until ready. Merge only on explicit request.
-- **[diagnose](./diagnose/SKILL.md)** Find why a bug or slowdown happens now.
-- **[feature](./feature/SKILL.md)** Plans features visually, builds requested changes and fixes bugs. Use for a spec, architecture choices, tickets, implementation or a fix plan from accepted findings.
-- **[improve](./improve/SKILL.md)** Runs a bounded improvement loop for a measurable target, recurring mistakes or shorter agent instructions. Keeps verified gains and reports evidence.
-- **[research](./research/SKILL.md)** Research a question using primary sources and save findings.
-- **[internal-babysit-pr](./internal-babysit-pr/SKILL.md)** Monitor PR checks and reviews. Repair on request.
-- **[internal-compare-solutions](./internal-compare-solutions/SKILL.md)** Compare independent attempts and combine the strongest parts.
-- **[internal-fix-docs](./internal-fix-docs/SKILL.md)** Audit documentation against code and fix drift on request.
-- **[internal-open-pr](./internal-open-pr/SKILL.md)** Open or update a pull request only.
-- **[internal-spec-check](./internal-spec-check/SKILL.md)** Check compliance with a spec and coding standards.
-- **[internal-tdd](./internal-tdd/SKILL.md)** Implement test-first in red-green cycles.
-- **[internal-walkthrough](./internal-walkthrough/SKILL.md)** Generate a shell wizard for manual setup.
+- **[feature](./feature/SKILL.md)** Plans and builds a change of any size, from a clear bug fix to a big feature, then delivers it. Also for a spec, architecture choices, splitting work into tickets, or fixing accepted findings.
+- **[deliver](./deliver/SKILL.md)** Gets a finished change checked, reviewed and onto the repo's development branch, by direct merge or pull request as its AGENTS.md says. Also opens, watches or merges a pull request.
+- **[code-review](./code-review/SKILL.md)** Finds and ranks bugs in code, a diff, a pull request or a plan, alone or with independent reviewers from other companies. Fixes or posts them on request.
+- **[improve](./improve/SKILL.md)** Works toward a number, such as faster tests or a smaller bundle, by trying changes and keeping only measured gains. Also finds mistakes that agents keep repeating, and stops them.
+- **[diagnose](./diagnose/SKILL.md)** Finds why a bug or slowdown happens now.
+- **[research](./research/SKILL.md)** Answers a question from primary sources and cites them, including why code or a decision is the way it is. Saves a report when the question is big.
+- **[clean-tests](./clean-tests/SKILL.md)** Makes a repo's tests lean, meaningful and quick to run in part. Removes redundant tests, covers what could really break, and sets up one command that runs only the affected tests. Shows a plan first.
+- **[clean-code](./clean-code/SKILL.md)** Improves a codebase's structure without changing what it does, with clearer owners, fewer layers, no dead code and parts that can be tested alone. Shows a plan first.
+- **[clean-docs](./clean-docs/SKILL.md)** Makes docs, AGENTS.md, CLAUDE.md, skills and code comments correct, short and well organized. Shows a plan first. Use also when writing or editing a README, guide, AGENTS.md or skill.

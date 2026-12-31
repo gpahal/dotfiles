@@ -39,8 +39,12 @@ CREATE TABLE tickets (
     waits_for TEXT NOT NULL,            -- numbers of other tickets, as JSON
     place REAL NOT NULL,                -- its turn, changed by "do this first"
     guess INTEGER NOT NULL,             -- the manager's, in minutes
-    reviewers INTEGER NOT NULL DEFAULT 1, -- 0 for research, 2 for a complex change
-    state TEXT NOT NULL CHECK (state IN ('open', 'stopped', 'done', 'cancelled'))
+    reviewers INTEGER NOT NULL DEFAULT 1, -- 0 for research, 2 for a critical or big change
+    state TEXT NOT NULL CHECK (state IN ('open', 'stopped', 'done', 'cancelled')),
+    -- Where it ends. Empty: the way the project's settings say
+    stop TEXT CHECK (stop IN ('report', 'reviewed', 'pull request', 'merged pull request')),
+    start TEXT,                         -- a branch on origin whose work it goes on from
+    start_code TEXT                     -- the commit that was there then
 );
 
 -- What hq started ------------------------------------------------------------------------------

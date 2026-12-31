@@ -1,3 +1,0 @@
-interface:
-  display_name: "Internal Spec Check"
-  short_description: "Check compliance with a spec and coding standards"

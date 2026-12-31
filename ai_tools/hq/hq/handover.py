@@ -39,6 +39,8 @@ def doing(engine, ticket, jobs, step):
                 # A merge without a pull request is over before anyone can look
                 "merge": "waits for its pull request to be merged",
                 "fix": f"fixing, {ROUNDS.get(rounds, 'another')} round" if rounds else "fixing"}[job["kind"]]
+        if job["kind"] == "merge" and engine.ready(ticket):
+            word = "its pull request is ready to merge"
         return word, min(job["started_at"] for job in running)
     if ticket["id"] in engine.waiting:
         return engine.waiting[ticket["id"]], None

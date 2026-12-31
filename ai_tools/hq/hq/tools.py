@@ -415,9 +415,8 @@ class Tools:
         waiting = [start["question"] for start in begun if start.get("question")]
         if waiting:
             return self.ask(waiting[0])
-        made = {}
+        made, rows = {}, []
         with self.store.write():
-            place = self.store.one("SELECT max(place) AS place FROM tickets")["place"] or 0
             for ticket, start in zip(tickets, begun):
                 unknown = set(ticket) - {"title", "body", "guess", "waits_for", "research", "reviewers", "start", "stop"}
                 if unknown:
@@ -431,12 +430,23 @@ class Tools:
                 reviewers = 0 if ticket.get("research") else ticket.get("reviewers") or 1
                 if reviewers not in (0, 1, 2):
                     raise Refused("reviewers is 1 or 2.")
-                before = [self.before(found, one, made) for one in ticket.get("waits_for") or []]
+                for one in ticket.get("waits_for") or []:
+                    self.before(found, one, made)
+                made[title] = start["stop"]
+                rows.append({"title": title, "body": text_of(ticket.get("body"), "body", 50000), "guess": round(guess), "reviewers": reviewers,
+                             "stop": start["stop"], "start": start["branch"], "start_code": start["code"]})
+        # Only once nothing can be refused any more, since this changes something on the host
+        for start in begun:
+            if start.get("hold"):
+                self.engine.gh(self.engine.repo(self.project(found)), "pr", "merge", start["hold"], "--disable-auto")
+        numbers = {}
+        with self.store.write():
+            place = self.store.one("SELECT max(place) AS place FROM tickets")["place"] or 0
+            for row, ticket in zip(rows, tickets):
                 place += 1
-                made[title] = self.store.add("tickets", task_id=task, title=title, body=text_of(ticket.get("body"), "body", 50000),
-                                             waits_for=json.dumps(before), place=place, guess=round(guess), reviewers=reviewers, state="open",
-                                             stop=start["stop"], start=start["branch"], start_code=start["code"])
-        return "Added " + ", ".join(f"#{number} {title}" for title, number in made.items()) + "." + "".join(start.get("say", "") for start in begun)
+                before = [numbers[one] if one in numbers else self.before(found, one, {}) for one in ticket.get("waits_for") or []]
+                numbers[row["title"]] = self.store.add("tickets", task_id=task, waits_for=json.dumps(before), place=place, state="open", **row)
+        return "Added " + ", ".join(f"#{number} {title}" for title, number in numbers.items()) + "." + "".join(start.get("say", "") for start in begun)
 
     def begin_at(self, manager, ticket):
         """Where a ticket starts and stops, as {branch, code, stop}, or with a question that the owner has to answer first."""
@@ -449,9 +459,14 @@ class Tools:
             raise Refused("A review that only reports needs start: what to review.")
         project = self.project(manager)
         repo, settings = self.engine.repo(project), self.engine.settings(project)
-        if stop == "pull request" and settings["merge"] == "direct" and settings["deploys"] and \
-                not self.engine.refuses_old_requests(repo, settings["branch"]):
-            raise Refused(f"Merging to {settings['branch']} goes live, and the host takes pull requests that aren't up to date with it. Leave stop out.")
+
+        def checked(stop):
+            if stop == "pull request" and settings["merge"] == "direct" and settings["deploys"] and \
+                    not self.engine.refuses_old_requests(repo, settings["branch"]):
+                raise Refused(f"Merging to {settings['branch']} goes live, and the host takes pull requests that aren't up to date with it. "
+                              "Leave stop out, and give the name of a branch without a pull request as start, or none.")
+
+        checked(stop)
         if not start:
             return {"branch": None, "code": None, "stop": stop}
         repo.clone()
@@ -484,9 +499,10 @@ class Tools:
             return {"question": question}
         # The name of a pull request that is over can't be used for another
         found = {"branch": None if seen and not opened and stop != "report" else branch, "code": code, "stop": stop}
-        if opened and stop != "report":
+        if opened and stop not in ("report", "reviewed"):
+            checked("pull request")
             if opened["autoMergeRequest"]:
-                self.engine.gh(repo, "pr", "merge", start, "--disable-auto")
+                found["hold"] = start
                 found["say"] = f" Auto-merge of pull request {start} is off now, so it can't merge halfway. Tell the owner."
             if settings["deploys"]:
                 found["say"] = found.get("say", "") + f" Since merging goes live, the work gets a pull request of its own. {start} can be closed after it."
@@ -527,9 +543,11 @@ class Tools:
         return "It goes on now." if kept else "hq merges it once it is ready, as far as the branch's protection allows."
 
     def before(self, manager, wanted, made):
-        """A ticket another waits for. It can be another manager's, in the same project."""
+        """A ticket another waits for. It can be another manager's, in the same project. made: the stops of those added with it, by title."""
         if wanted in made:
-            return made[wanted]
+            if made[wanted] == "reviewed":
+                raise Refused(f"{wanted} doesn't get merged, so nothing can build on it.")
+            return None
         number = str(wanted).lstrip("#")
         row = number.isdigit() and self.store.one(
             "SELECT tickets.state, stop FROM tickets JOIN tasks ON tasks.id = task_id JOIN managers ON managers.id = manager_id "

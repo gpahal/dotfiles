@@ -1,9 +1,9 @@
 #!/bin/bash
 set -euo pipefail
 
-# Run one reviewer through the Claude Code, Codex, or Antigravity CLI, read-only unless --write, and
-# save its final answer.
-# Usage: run-reviewer.sh [--write <worktree>] <claude|codex|antigravity> <model> <effort> <prompt-file> <out-file>
+# Run one reviewer through the Claude Code, Codex, or Antigravity CLI, read-only, and save its
+# final answer.
+# Usage: run-reviewer.sh <claude|codex|antigravity> <model> <effort> <prompt-file> <out-file>
 #
 # Run it from inside the repo under review: the reviewer works from the repo's root. Claude runs
 # in restricted mode, which confines its file tools to the repo and the prompt file's directory
@@ -38,26 +38,11 @@ set -euo pipefail
 # searching the repo. The CLI's own log goes to <out-file>.log. A run that takes longer than
 # REVIEWER_TIMEOUT seconds (default 1800, or 3600 at high effort and above) is stopped and counts
 # as failed.
-#
-# With --write, the reviewer works from <worktree>, a worktree of the repo under review, where it
-# may write files and run commands, with no network. The worktree's parent directory must hold
-# only worktrees of this repo, one per reviewer, since the reviewer can't read that directory
-# apart from its own worktree, nor the out-file's directory. Claude also gets Bash, which Claude
-# Code's sandbox confines to writing in the worktree. Only those sandbox settings allow Bash, so a
-# Claude that dropped them would deny Bash rather than run it unsandboxed. Codex runs under a
-# permission profile in place of its read-only sandbox. Either can read any other file you can
-# through its commands.
 
 usage() {
-    echo "usage: run-reviewer.sh [--write <worktree>] <claude|codex|antigravity> <model> <effort> <prompt-file> <out-file>" >&2
+    echo "usage: run-reviewer.sh <claude|codex|antigravity> <model> <effort> <prompt-file> <out-file>" >&2
     exit 2
 }
-worktree=""
-if [[ "${1:-}" == --write ]]; then
-    [[ $# -ge 2 ]] || usage
-    worktree="$2"
-    shift 2
-fi
 [[ $# -eq 5 ]] || usage
 
 family="$1"
@@ -65,10 +50,6 @@ model="$2"
 effort="$3"
 prompt="$4"
 out="$5"
-if [[ -n "$worktree" && "$family" == antigravity ]]; then
-    echo "run-reviewer.sh: antigravity can't run with --write, since agy's sandbox can't confine writes to the worktree" >&2
-    exit 2
-fi
 
 # Every CLI accepts these five efforts, apart from Gemini's models, which stop at xhigh.
 case "$effort" in
@@ -115,56 +96,6 @@ esac
 real() {
     CDPATH='' cd "$1" && pwd -P
 }
-# A JSON or TOML string, for a path the checks before each use let through
-quoted() {
-    printf '"%s"' "$1"
-}
-dir="$root"
-if [[ -n "$worktree" ]]; then
-    if ! wt="$(real "$worktree" 2>/dev/null)"; then
-        echo "run-reviewer.sh: the worktree '$worktree' doesn't exist" >&2
-        exit 2
-    fi
-    root_real="$(real "$root")"
-    common="$(real "$(git rev-parse --path-format=absolute --git-common-dir)")"
-    # The top of a checkout of this repo, other than the one this runs from
-    is_worktree() {
-        local top
-        top="$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" || return 1
-        [[ "$(real "$top")" == "$(real "$1")" && "$(real "$1")" != "$root_real" ]] || return 1
-        [[ "$(real "$(git -C "$1" rev-parse --path-format=absolute --git-common-dir)")" == "$common" ]]
-    }
-    if ! is_worktree "$wt"; then
-        echo "run-reviewer.sh: '$worktree' isn't the top of a worktree of this repo, apart from the checkout you run this from" >&2
-        exit 2
-    fi
-    runs="$(dirname "$wt")"
-    for entry in "$runs"/* "$runs"/.[!.]* "$runs"/..?*; do
-        [[ -e "$entry" || -L "$entry" ]] || continue
-        if ! is_worktree "$entry"; then
-            echo "run-reviewer.sh: '$entry' isn't a worktree of this repo, but sits beside the reviewer's worktree, where the reviewer can't read. Give the reviewers' worktrees a directory of their own." >&2
-            exit 2
-        fi
-    done
-    prompt_real="$(real "$prompt_dir")"
-    for path in "$prompt" "$out"; do
-        case "$(real "$(dirname "$path")")/" in
-            "$runs"/*)
-                echo "run-reviewer.sh: '$path' is inside the worktrees' directory. Keep the prompt and the answers out of it." >&2
-                exit 2
-                ;;
-        esac
-    done
-    # Claude drops settings that don't parse, and Bash with them, so refuse what quoted() would
-    # have to escape
-    case "$wt$out_real$prompt_real" in
-        *[[:cntrl:]\\\"]*)
-            echo "run-reviewer.sh: a path the reviewer's sandbox names has a backslash, a double quote, or a control character in it" >&2
-            exit 2
-            ;;
-    esac
-    dir="$wt"
-fi
 agy_hooks="$HOME/.gemini/config/hooks.json"
 agy_hook="$HOME/.gemini/antigravity-cli/hooks/reviewer-hook.sh"
 # Whether agy's log shows its terminal sandbox on
@@ -239,8 +170,6 @@ if [[ "$family" == antigravity ]]; then
     fi
 fi
 # The flag check in scripts/check-ai-settings.sh reads each family's flags from its case branch
-writable=false
-[[ -z "$worktree" ]] || writable=true
 
 # A retry reuses the same out-file, so clear the last attempt's answer first.
 rm -f "$out" "$log"
@@ -261,38 +190,18 @@ fail() {
 set -m
 case "$family" in
     claude)
-        tools=(Read Grep Glob)
-        sandbox=()
-        if "$writable"; then
-            # Bash isn't in --allowedTools: autoAllowBashIfSandboxed allows it only in the sandbox
-            tools+=(Bash)
-            sandbox=(
-                --settings "{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true,\"allowUnsandboxedCommands\":false,\"autoAllowBashIfSandboxed\":true,\"filesystem\":{\"denyRead\":[$(quoted "$runs"),$(quoted "${out_real%/}")],\"allowRead\":[$(quoted "$wt")],\"denyWrite\":[$(quoted "$prompt_real")]}}}"
-            )
-        fi
-        (cd "$dir" && exec claude -p --model "$model" --effort "$effort" \
+        (cd "$root" && exec claude -p --model "$model" --effort "$effort" \
             --restricted --strict-mcp-config \
-            --tools "${tools[@]}" --permission-mode dontAsk --allowedTools Read Grep Glob \
-            ${sandbox[@]+"${sandbox[@]}"} \
+            --tools Read Grep Glob --permission-mode dontAsk --allowedTools Read Grep Glob \
             --add-dir "$prompt_dir" --no-session-persistence --output-format text \
             <"$prompt" >"$out" 2>"$log") &
         ;;
     codex)
-        sandbox=(
-            --sandbox read-only
-        )
-        if "$writable"; then
-            # The most specific path wins, so the worktree stays writable inside the hidden $runs
-            sandbox=(
-                -c 'default_permissions="review"'
-                -c "permissions.review.filesystem={\"/\" = \"read\", $(quoted "$runs") = \"none\", $(quoted "${out_real%/}") = \"none\", $(quoted "$wt") = \"write\"}"
-            )
-        fi
         # multi_agent is off because --ephemeral sessions can't start sub-agents. Auth still
         # works without the user config: it lives in $CODEX_HOME/auth.json.
         codex exec --model "$model" -c "model_reasoning_effort=\"$effort\"" \
             -c 'approval_policy="never"' --ignore-user-config --ignore-rules \
-            "${sandbox[@]}" --disable multi_agent --ephemeral --cd "$dir" \
+            --sandbox read-only --disable multi_agent --ephemeral --cd "$root" \
             --output-last-message "$out" - \
             <"$prompt" >"$log" 2>&1 &
         ;;
@@ -304,7 +213,7 @@ case "$family" in
         # agy takes its prompt only as an argument, so it gets the prompt file's path
         # macOS's sandbox stops git reading files the user's git config includes, such as the
         # dotfiles' ~/.config/git/fsmonitor, and a review needs none of that config
-        (cd "$dir" && DOTFILES_AGY_REVIEWER=1 DOTFILES_AGY_REVIEWER_AUDIT="$agy_run_dir/hook.log" \
+        (cd "$root" && DOTFILES_AGY_REVIEWER=1 DOTFILES_AGY_REVIEWER_AUDIT="$agy_run_dir/hook.log" \
             GIT_CONFIG_GLOBAL=/dev/null exec agy --model "$model" --effort "$effort" --sandbox \
             --settings "$settings" --log-file "$agy_run_dir/agy.log" \
             ${add_dir[@]+"${add_dir[@]}"} \

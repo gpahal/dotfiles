@@ -54,6 +54,17 @@ assert_eq "allow opus low p" \
     "$(changed "$(claude_call high '{"prompt": "p", "effort": "low"}')")" "a Fable lead's call naming an effort"
 assert_eq unchanged "$(changed "$(claude_call high '{"prompt": "p", "subagent_type": "fork"}')")" "a fork"
 
+# An agent that only reads gets no worktree, and one that writes keeps its own
+decision() {
+    jq -nc --arg tool "$1" --argjson input "$2" '{hook_event_name: "PreToolUse", tool_name: $tool, tool_input: $input}' |
+        bash "$claude_hook" | jq -r '.hookSpecificOutput.permissionDecision'
+}
+t3=mcp__t3-code__delegate_task
+assert_eq deny "$(decision "$t3" '{"task": "t", "role": "review", "isolation": "worktree"}')" "a reviewer with a worktree"
+assert_eq deny "$(decision Agent '{"prompt": "p", "subagent_type": "Explore", "isolation": "worktree"}')" "an Explore agent with a worktree"
+assert_eq "" "$(decision "$t3" '{"task": "t", "role": "review"}')" "a reviewer in the shared checkout"
+assert_eq "" "$(decision "$t3" '{"task": "t", "role": "implementation", "isolation": "worktree"}')" "a builder with a worktree"
+
 # A switch recorded for the process wins over its --model, and a switch back is recorded too
 switch() {
     jq -nc --arg to "$1" '{hook_event_name: "PostModelSwitch", from_model: "x", to_model: $to}' | bash "$claude_hook"

@@ -8,7 +8,9 @@ argument-hint: "[what to review, by whom, and whether to fix or comment]"
 
 Report only, unless asked to fix or to post. Review by yourself, unless the request or the calling skill wants an independent reviewer, a council, a second opinion or a named model: then follow [independent reviewers](references/council.md).
 
-**What to review.** What the user names: a pull request, commit, range, files, `staged` or the whole repo. By default, everything since the branch left the development branch, with uncommitted and new files. On the development branch itself, uncommitted work and unpushed commits. Skip generated and vendored files. Say in one line what you review, against which base. Leave the user's checkout as it is: to read a version that isn't checked out, fetch it and run `scripts/materialize-head.sh <temporary folder> <commit>`.
+**What to review.** What the user names: a pull request, commit, range, files, `staged` or the whole repo. By default, everything since the branch left the development branch, with uncommitted and new files. On the development branch itself, uncommitted work and unpushed commits. Skip generated and vendored files. Say in one line what you review, against which base. Leave the user's checkout as it is: to read a version that isn't checked out, fetch it and use `git show` and `git grep` on the commit. To get its files, run this skill's [materialize-head.sh](scripts/materialize-head.sh) with a temporary folder and the commit. Never make a worktree or clone for a review.
+
+**Whose work it is.** If anyone but the owner or their agents wrote part of it, follow [trust](references/council.md#trust) before you run any of it.
 
 **How to review.**
 

@@ -42,9 +42,10 @@ HQ_SIGN_IN_DAYS=5
 
 hq_files() {
     local file status=0
-    for file in hq/__main__.py hq/alerts.py hq/engine.py hq/handover.py hq/manager.md hq/models.json hq/models.py \
-        hq/prompts.py hq/repo.py hq/schema.sql hq/steps.py hq/store.py hq/t3.py hq/times.py hq/tools.py hq/web.py \
-        page/app.js page/index.html page/style.css; do
+    # All of them, since hq doesn't start when a module it imports is missing
+    for file in "$DOTFILES_DIR"/ai_tools/hq/hq/* "$DOTFILES_DIR"/ai_tools/hq/page/*; do
+        [ -f "$file" ] || continue
+        file="${file#"$DOTFILES_DIR/ai_tools/hq/"}"
         "$1" "$DOTFILES_DIR/ai_tools/hq/$file" "$HQ_DIR/$file" || status=1
     done
     "$1" "$DOTFILES_DIR/ai_tools/hq/hq-command.sh" "$HQ_COMMAND" || status=1

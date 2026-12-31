@@ -104,10 +104,12 @@ class Repo:
     def tip(self, branch):
         return self.git("rev-parse", f"refs/remotes/origin/{branch}")
 
-    def contains(self, branch, commit):
-        return self.git("merge-base", "--is-ancestor", commit, f"refs/remotes/origin/{branch}", check=False).returncode == 0
+    def contains(self, where, commit):
+        """Whether the commit is in it: a commit, or a branch as origin has it."""
+        found = where if re.fullmatch("[0-9a-f]{40}|[0-9a-f]{64}", where) else f"refs/remotes/origin/{where}"
+        return self.git("merge-base", "--is-ancestor", commit, found, check=False).returncode == 0
 
-    # Worktrees, one per job
+    # Worktrees, one for each job that changes something
 
     def worktree(self, job):
         return self.folder / "work" / str(job)
@@ -130,6 +132,11 @@ class Repo:
             self.git("worktree", "remove", "--force", "--force", str(folder), check=False)
             shutil.rmtree(folder, ignore_errors=True)
         self.git("worktree", "prune", check=False)
+
+    def show(self, folder, commit):
+        """Puts a folder that agents only read at the commit. What Git ignores stays, such as installed packages."""
+        self.git("checkout", "--detach", "--force", commit, folder=folder)
+        self.git("clean", "-fdq", folder=folder)
 
     def _commit(self, folder, message):
         # Never leaves this machine, so it needs no signature
@@ -188,13 +195,16 @@ class Repo:
 
     # Merging
 
-    def squash(self, job, commit, branch, message):
-        """One commit with the work on top of the branch's newest, as (commit, conflicting files).
+    def squash(self, job, commit, branch, message, onto=None):
+        """One commit with the work and the branch's newest, as (commit, conflicting files).
 
-        The commit is None when the branch already has it all. It is saved, and pushed by push().
+        It goes on top of the branch, or of onto, what a pull request has already. None of the commits that
+        agents made on the way is in it. The commit is None when the branch has it all, and onto itself when
+        that has it all. It is saved, and pushed by push().
         """
-        folder = self.open_worktree(job, f"refs/remotes/origin/{branch}")
-        self.git("checkout", "--detach", "--force", f"refs/remotes/origin/{branch}", folder=folder)
+        tip = self.tip(branch)
+        folder = self.open_worktree(job, tip)
+        self.git("checkout", "--detach", "--force", tip, folder=folder)
         # Worked out from the two commits alone, so no hook or leftover file can add to what was reviewed
         done = self.git("merge-tree", "--write-tree", "--name-only", "--no-messages", "HEAD", commit, folder=folder, check=False)
         # The tree, and then the files that conflict. A merge driver of the project's can write lines of its own before them
@@ -210,7 +220,15 @@ class Repo:
                 raise Refused(f"Git can't tell where this ticket's changes belong, since folders were moved on {branch}")
             return None, files
         tree = lines[start]
-        if tree == self.git("rev-parse", "HEAD^{tree}", folder=folder):
+        if onto:
+            behind = not self.contains(onto, tip)
+            if not behind and tree == self.git("rev-parse", f"{onto}^{{tree}}"):
+                return onto, []
+            self.git("checkout", "--detach", "--force", onto, folder=folder)
+            if behind:
+                # Only says that the branch's newest is in it. The files come from the tree
+                self.git("merge", "--no-commit", "--no-ff", "--strategy=ours", tip, folder=folder)
+        elif tree == self.git("rev-parse", "HEAD^{tree}", folder=folder):
             return None, []
         self.git("read-tree", "--reset", "-u", tree, folder=folder)
         # With the owner's own settings, since this one is published: signed if they sign
@@ -227,13 +245,10 @@ class Repo:
         self.keep(job, made)
         return made, []
 
-    def on_top(self, job, commit, branch):
-        """The work with the branch's newest merged in, as (commit, conflicting files), for a pull request that was
-        there before. It goes on from what is on that one, so nobody's commits are overwritten."""
-        folder = self.open_worktree(job, commit)
-        self.git("checkout", "--detach", "--force", commit, folder=folder)
-        made, files = self.bring_in(job, branch)
-        return (None, files) if files else (made, [])
+    def brought_in(self, commit, since):
+        """The commits of the branch that squash() merged on top of since."""
+        merges = self.git("rev-list", "--first-parent", "--min-parents=2", "--parents", f"{since}..{commit}").splitlines()
+        return [line.split()[2] for line in merges]
 
     def push(self, commit, branch, *options):
         """Whether the branch took the commit. False when it had moved, which is no failure.

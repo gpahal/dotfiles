@@ -22,10 +22,11 @@
 - In a direct-merge repo, that request covers merging into the development branch and pushing it. In a pull request repo, it covers a pull request that is ready to merge, and I say when to merge. "Just plan", "keep it local", a question, and a review stop earlier. Ask before each merge that deploys. In any other case, commit, push, open a pull request, or merge only when I ask.
 - Ask before adding a dependency, installing a tool, or reading or editing a `.env` file.
 - Squash every merge (`git merge --squash`). Sign and annotate release tags (`git tag -s`).
-- Run parallel tasks in separate worktrees, made with your tool's feature or `git wt add <name> <base>`. After squash-merging a subagent's work, remove its worktree and branch (`git wt rm <name>`, `git branch -D <name>`). Leave worktrees of sessions I started.
+- Run parallel tasks that change files in separate worktrees, made with your tool's feature or `git wt add <name> <base>`. After squash-merging a subagent's work, remove its worktree and branch (`git wt rm <name>`, `git branch -D <name>`). Leave worktrees of sessions I started.
 
 ## Subagents and tools
 
+- Never make a worktree, branch, or clone for an agent that only reads, such as for review, research, or exploring. Whatever starts it, it shares the checkout that has the code, and changes nothing there. That means `delegate_task` and Claude Code's `Agent` without `isolation`, Codex with `--sandbox read-only`, and a T3 Code thread with the `root` or `existing_worktree` strategy. Tell it to write only in a folder from `mktemp -d`, and don't edit that checkout until it is done. For code that isn't checked out, give it the commit to read with `git show`.
 - Leave a subagent's model and effort unset unless I name them; hooks set them.
 - Pass `runtimeMode: "auto"` to every T3 Code `delegate_task` unless I ask for another mode. If T3 Code refuses it, report that and start no child in a narrower mode.
 - When lockfiles don't settle the tool, use pnpm for JS and TS, uv for Python, mise for Node and Go, rustup for Rust, `mise use -g npm:<package>` for global npm CLIs, and Homebrew for other CLIs.

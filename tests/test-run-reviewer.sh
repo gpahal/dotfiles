@@ -1,10 +1,9 @@
 #!/bin/bash
 
 # code-review's run-reviewer.sh: a signal or timeout stops the reviewer's whole process
-# tree, a failed run leaves no answer, an out-file the reviewer could read is refused, --write
-# confines each reviewer to its own worktree, and agy runs only with its prompt and answers where
-# its sandbox can't write, the reviewer hook in place, and the sandbox on. code-review's
-# materialize-head.sh: which content it checks out, and that a failed checkout leaves nothing behind.
+# tree, a failed run leaves no answer, an out-file the reviewer could read is refused, and agy
+# runs only with its prompt and answers where its sandbox can't write, the reviewer hook in place,
+# and the sandbox on. code-review's materialize-head.sh: which content it checks out, and that a failed checkout leaves nothing behind.
 
 REAL_SLEEP="$(command -v sleep)"
 # shellcheck source=lib.sh
@@ -104,40 +103,12 @@ assert_file_contains "$STUB_LOG" "--add-dir $(pwd -P)/rel "
 CDPATH="$SANDBOX/decoy" assert_exit 2 bash "$RUNNER" claude model high rel/prompt.md ans/answer.md
 assert_contains "$RUN_OUTPUT" "'$(pwd)/ans/answer.md' is inside the repo under review"
 
-# --write: each reviewer works in its own worktree, hidden from the others, and can't read answers
 git_commit "$REPO" --allow-empty -m one
-RUNS="$SANDBOX/runs"
-mkdir "$RUNS"
-git worktree add -q --detach "$RUNS/a" HEAD
-git worktree add -q --detach "$RUNS/b" HEAD
 ARGS="$SANDBOX/args"
 # after <flag>: the args after it, up to the next flag
 after() {
     awk -v flag="$1" 'on && /^-/ { exit } on; $0 == flag { on = 1 }' "$ARGS" | paste -sd' ' -
 }
-stub claude 'pwd -P > "$SANDBOX/cwd"
-printf "%s\n" "$@" > "$SANDBOX/args"
-echo "No findings."'
-assert_exit 0 bash "$RUNNER" --write "$RUNS/a" claude model high "$PROMPT" "$OUT"
-assert_file_contains "$OUT" "No findings."
-assert_eq "$RUNS/a" "$(cat "$SANDBOX/cwd")" "the writable reviewer's directory"
-assert_eq "Read Grep Glob Bash" "$(after --tools)" "the writable reviewer's tools"
-# Bash runs only through the sandbox's own approval, so it's off if Claude drops the settings
-assert_eq "Read Grep Glob" "$(after --allowedTools)" "the tools allowed outside the sandbox"
-settings="$(after --settings)"
-assert_eq true "$(jq '.sandbox | .enabled and .failIfUnavailable and .autoAllowBashIfSandboxed and .allowUnsandboxedCommands == false' <<< "$settings")" "the sandbox settings"
-assert_eq "[\"$RUNS\",\"$SANDBOX/answers\"] [\"$RUNS/a\"] [\"$SANDBOX/prompts\"]" \
-    "$(jq -c '.sandbox.filesystem | .denyRead, .allowRead, .denyWrite' <<< "$settings" | paste -sd' ' -)" "the sandbox's paths"
-stub codex 'printf "%s\n" "$@" > "$SANDBOX/args"
-while [ $# -gt 0 ]; do
-    [ "$1" != --output-last-message ] || answer="$2"
-    shift
-done
-echo "No findings." > "$answer"'
-assert_exit 0 bash "$RUNNER" --write "$RUNS/b" codex gpt-test high "$PROMPT" "$OUT"
-assert_eq "$RUNS/b" "$(after --cd)" "the writable codex reviewer's directory"
-assert_file_contains "$ARGS" "permissions.review.filesystem={\"/\" = \"read\", \"$RUNS\" = \"none\", \"$SANDBOX/answers\" = \"none\", \"$RUNS/b\" = \"write\"}"
-assert_file_not_contains "$ARGS" read-only
 
 # refused <message> <run-reviewer.sh args>...: refused before a reviewer starts
 refused() {
@@ -147,14 +118,6 @@ refused() {
     assert_contains "$RUN_OUTPUT" "$message"
     assert_eq "" "$(cat "$STUB_LOG")" "the reviewers started for: $message"
 }
-refused "isn't the top of a worktree" --write "$REPO" claude model high "$PROMPT" "$OUT"
-refused "inside the worktrees' directory" --write "$RUNS/a" codex model high "$PROMPT" "$RUNS/a/answer.md"
-refused "antigravity can't run with --write" --write "$RUNS/a" antigravity model high "$PROMPT" "$OUT"
-# The reviewer can't read a sibling, so one that isn't a worktree would vanish from its view
-mkdir "$RUNS/notes"
-refused "'$RUNS/notes' isn't a worktree of this repo" --write "$RUNS/a" claude model high "$PROMPT" "$OUT"
-rmdir "$RUNS/notes"
-
 # agy: its log shows the sandbox on, unless AGY_PROBE_SANDBOX or AGY_RUN_SANDBOX is off for the
 # /usage probe or the review, and it runs the hook, which logs a call, unless AGY_HOOK is off
 stub agy 'log="" print="" prev=""

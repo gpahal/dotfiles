@@ -64,7 +64,7 @@ class T3:
             raise t3_code.Unreachable("down")
         if request not in self.requests:
             self.requests[request] = thread = f"agent-{len(self.requests) + 1}"
-            self.new(thread, title=title, folder=pathlib.Path(folder), model=model, project=project)
+            self.new(thread, title=title, folder=folder and pathlib.Path(folder), model=model, project=project)
             self._run(thread, message, "agent")
         if self.lose_answers:
             raise Killed

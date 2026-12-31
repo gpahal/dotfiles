@@ -2,7 +2,10 @@
 
 import steps
 
-PICTURES = "hq-pictures"
+
+def pictures(job):
+    """Where a reviewer leaves them. Another one can read in the same folder."""
+    return f"hq-pictures/{job['id']}"
 
 
 def _form(**fields):
@@ -44,7 +47,7 @@ FORMS = {
     "review": _form(
         bugs=_list(what=_about(TEXT, "The bug, and where it is"), shown=_about(TEXT, "The command or steps that show it")),
         testing=_about(TEXT, "Whether the testing was good enough, and what you ran yourself"),
-        pictures=_about({"type": "array", "items": TEXT}, f"File names you saved in {PICTURES}, before then after, or none")),
+        pictures=_about({"type": "array", "items": TEXT}, "File names you saved in the folder for pictures, before then after, or none")),
     "full tests": _form(
         command=_about(TEXT, "What you ran"),
         minutes=_about({"type": "number"}, "How long the tests took"),
@@ -60,6 +63,12 @@ Work only in this folder. Don't commit, push, switch branches or change Git's se
 A skill you use ends where it would ask, publish or deliver: hq does that.
 Run big commands, such as a build or a full test suite, through `heavy -- <command>`, and give any command that could hang a time limit.
 As soon as you know what the work involves, write a line like `TIME LEFT: 12 min` with your honest guess, and again whenever it changes much."""
+
+def _reader(job):
+    return f"""
+You only read, and others read in this folder at the same time. Change, create or delete no file in it that Git doesn't ignore, and don't make a worktree or clone. Run what you need there. To try a change, break something on purpose or keep notes, use a folder of your own from `mktemp -d`, and delete it when you are done.
+Your code is commit {job['code'][:12]}. The folder can be at another one: check with `git rev-parse HEAD`. If it is, read yours with `git show {job['code'][:12]}:<file>` and `git grep <text> {job['code'][:12]}`."""
+
 
 BUILDER = """
 hq commits everything in this folder that Git doesn't ignore. Delete what doesn't belong in the change, such as caches and logs that your tests left.
@@ -130,30 +139,30 @@ def fix(ticket, rules, notes, jobs, why, branch, files=()):
     return f"{what}\n\n{_ticket(ticket, rules, notes)}\n\n{_handed_back(jobs)}\n{EVERYONE}{BUILDER}"
 
 
-def research(ticket, rules, notes):
-    return (f"Research this and hand back a report. Change nothing in the project; try things out in this folder if it helps.\n\n"
-            f"{_ticket(ticket, rules, notes)}\n{EVERYONE}\n"
+def research(ticket, rules, notes, job):
+    return (f"Research this and hand back a report.\n\n"
+            f"{_ticket(ticket, rules, notes)}\n{EVERYONE}{_reader(job)}\n"
             "Go to the source: the code, official documentation, measurements. Say what each fact rests on, and never fill a gap "
             "with a guess. If several answers are possible, compare them and recommend one.")
 
 
 def follow_up(note):
-    return f"The manager asks:\n\n{note}\n\nHand back a new report that stands on its own."
+    return f"The manager asks:\n\n{note}\n\nThe folder may have newer code by now. Hand back a new report that stands on its own."
 
 
-def review(ticket, rules, notes, jobs, base):
+def review(ticket, rules, notes, jobs, base, job):
     checked = steps.failed_rounds(jobs)
     again = (f"\n\nAn earlier version was reviewed, and these bugs were found:\n{_bugs(jobs)}\nCheck that each is fixed, and look at "
              "what the fixes changed. Report something else only if it is a serious bug.") if checked else ""
-    return (f"Review this ticket's work. The code is in this folder, and `git diff {base[:12]}...HEAD` shows the change, changed and "
-            f"deleted tests included.\n\n{_ticket(ticket, rules, notes)}\n\n{_handed_back(jobs)}{again}\n{EVERYONE}\n"
+    return (f"Review this ticket's work. The code is in this folder, and `git diff {base[:12]}...{job['code'][:12]}` shows the change, changed and "
+            f"deleted tests included.\n\n{_ticket(ticket, rules, notes)}\n\n{_handed_back(jobs)}{again}\n{EVERYONE}{_reader(job)}\n"
             "Look for bugs, for anything the ticket asks that is missing, and for broken rules. A bug counts only if you can show "
             "that it happens: run it. Report all of them at once, each with the command or steps that show it. Leave out taste, "
             "inputs that nobody would use, and whatever was wrong before.\n"
             "Judge whether the testing was good enough. Run yourself whatever you doubt. A missing test counts as a bug only where "
             "a likely mistake would go unseen. A new test that catches nothing the others don't is a bug too.\n"
             f"If the change can be seen, such as a page or a picture, save a picture from before and one from after it in the "
-            f"folder `{PICTURES}`, both taken the same way. Change nothing else.")
+            f"folder `{pictures(job)}` here, both taken the same way. That is the one thing you may add.")
 
 
 def _merged(tickets):
@@ -167,12 +176,12 @@ def full_tests(tickets):
             "failure find the cause, and the ticket that brought it in. Change nothing.")
 
 
-def audit(tickets, since):
-    return (f"Read what was merged into this project lately as a whole: `git diff {since[:12]} HEAD`. The tickets were:\n"
-            f"{_merged(tickets)}\n{EVERYONE}\n"
+def audit(tickets, since, job):
+    return (f"Read what was merged into this project lately as a whole: `git diff {since[:12]} {job['code'][:12]}`. The tickets were:\n"
+            f"{_merged(tickets)}\n{EVERYONE}{_reader(job)}\n"
             "Each was reviewed on its own. Look for what only shows from above: quick patches over a deeper cause, the same thing "
             "built twice, and complexity nobody needs. Hand back at most 5 findings that are worth a ticket of their own, the most "
-            "important first, or none. Change nothing.")
+            "important first, or none.")
 
 
 def look(page):

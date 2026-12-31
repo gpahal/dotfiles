@@ -3,6 +3,8 @@
 import json
 
 WORK = ("build", "fix", "research")
+# These change nothing, so they get no worktree
+READING = ("research", "review", "look", "audit")
 ROUNDS = 3
 # How often a step is tried when its agent ends without handing anything back
 TRIES = 2
@@ -73,7 +75,7 @@ def next_step(ticket, jobs, notes, since=None, asked=0):
         return Step("start", "fix", why="conflict")
 
     code, cause = last["code"], last_reason(jobs, last)
-    if cause == "request" and any(job["code"] == code for job in jobs[:jobs.index(last)] if job["kind"] in ("review", "merge")):
+    if cause == "request" and any(job["code"] == code for job in jobs[:jobs.index(last)] if job["kind"] == "review"):
         request = next(job for job in reversed(jobs[:jobs.index(last)]) if (result(job) or {}).get("feedback"))
         if result(request)["checks"]:
             return Step("stop", why=f"checks of the pull request fail, and the agent changed nothing: {found['summary']}")
@@ -139,9 +141,9 @@ def review(ticket, reviews, code):
 
 
 def reply(jobs, asked):
-    """What was written for the comments that this merge brought back, or None."""
-    told = [result(job) or {} for job in jobs if job["id"] > asked["id"] and job["kind"] == "fix"]
-    return next((found["reply"] for found in told if found.get("reply") and found["result"] == "done"), None)
+    """What was written last for the comments that this merge brought back, or None."""
+    told = [result(job) or {} for job in reversed(jobs) if job["id"] > asked["id"] and job["kind"] == "fix"]
+    return next((found["reply"].strip() for found in told if found.get("reply", "").strip() and found["result"] == "done"), None)
 
 
 def asked_last(jobs):

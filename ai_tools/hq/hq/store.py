@@ -19,7 +19,9 @@ VERSION = 2
 CHANGES = {
     2: """ALTER TABLE tickets ADD COLUMN stop TEXT CHECK (stop IN ('report', 'reviewed', 'pull request', 'merged pull request'));
           ALTER TABLE tickets ADD COLUMN start TEXT;
-          ALTER TABLE tickets ADD COLUMN start_code TEXT;""",
+          ALTER TABLE tickets ADD COLUMN start_code TEXT;
+          -- What version 1 made to go live has the agent's own words in it, so it is made and tested again
+          UPDATE jobs SET code = NULL WHERE kind = 'full tests' AND ticket_id IN (SELECT id FROM tickets WHERE state IN ('open', 'stopped'));""",
 }
 BACKUPS_KEPT = 2
 

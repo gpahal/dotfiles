@@ -212,6 +212,7 @@ class PullRequests(Case):
 
     def comment(self, text, by, role):
         self.said["comments"].append({"id": f"c{len(self.said['comments'])}", "body": text, "authorAssociation": role,
+                                      "lastEditedAt": None, "viewerDidAuthor": by == "me",
                                       "author": {"__typename": "User", "login": by}})
 
     def existing(self, name="mine"):
@@ -247,6 +248,11 @@ class PullRequests(Case):
         self.assertIn("It is 2 now.", self.said["comments"][-1]["body"])
         self.assertNotIn("Only for hq.", str(self.said) + git(self.remote, "log", "--format=%B", f"hq/{self.ticket}"))
         self.assertIn("is ready: https://host/1", self.acts()[-1])
+        self.check("ACTION_REQUIRED")
+        self.rounds(minutes=1)
+        self.assertRaises(Refused, self.use, "finish_task", manager=self.camera, task=self.task)
+        self.check("SUCCESS")
+        self.rounds(minutes=1)
         # As far as the task goes. The owner's merge then wakes nobody
         self.use("finish_task", manager=self.camera, task=self.task)
         told = self.acts()
@@ -285,6 +291,47 @@ class PullRequests(Case):
         self.assertEqual(self.state(self.ticket), "stopped")
         self.assertIn("The host is down.", self.acts()[-1])
 
+    def test_killed_after_it_answered_it_does_not_answer_again(self):
+        self.comment("Why two?", "friend", "MEMBER")
+        self.rounds(minutes=1)
+        real = self.store.event
+
+        def killed(kind, text, *given):
+            if text.startswith("Answered"):
+                raise Killed
+            return real(kind, text, *given)
+        self.store.event = killed
+        with self.assertRaises(Killed):
+            self.hand_back(self.job(self.ticket, "fix"), DONE | {"reply": "It has to be."})
+            self.rounds(minutes=1)
+        self.start()
+        self.engine.gh = self.gh
+        self.rounds(minutes=1)
+        self.assertEqual([comment["body"].split("\n")[0] for comment in self.said["comments"]], ["Why two?", "It has to be."])
+        self.assertIn("is ready", self.acts()[-1])
+
+    def test_an_answer_does_not_bring_back_what_was_rolled_back_meanwhile(self):
+        ticket = self.ticket
+        before = git(self.remote, "rev-parse", "main")
+        git(self.remote, "branch", "older", before)
+        (self.mine / "secret").write_text("Leaked.\n")
+        git(self.mine, "add", "secret")
+        git(self.mine, "commit", "--quiet", "-m", "Leak")
+        git(self.mine, "push", "--quiet", "origin", "main")
+        self.request["mergeable"] = "CONFLICTING"
+        self.rounds(minutes=1)
+        self.hand_back(self.job(ticket, "fix"), DONE)
+        self.request["mergeable"] = "MERGEABLE"
+        self.hand_back(self.job(ticket, "review"), FINE)
+        self.comment("Why two?", "friend", "MEMBER")
+        self.rounds(minutes=1)
+        fix = self.job(ticket, "fix")
+        git(self.mine, "push", "--quiet", "--force", "origin", f"{before}:main")
+        self.hand_back(fix, DONE | {"reply": "It has to be."})
+        self.rounds(minutes=1)
+        self.assertEqual(self.state(ticket), "stopped")
+        self.assertIn("rolled back", self.acts()[-1])
+
     def test_hq_merges_it_only_on_the_owners_yes_and_only_what_it_checked(self):
         self.rounds(minutes=1)
         self.assertEqual(self.asked_to_merge, [])
@@ -293,6 +340,7 @@ class PullRequests(Case):
         self.rounds(minutes=1)
         self.assertEqual(self.asked_to_merge, [])
         self.says_yes("go_further", manager=self.camera, ticket=self.ticket)
+        self.assertRaises(Refused, self.use, "finish_task", manager=self.camera, task=self.task)
         self.request["mergeStateStatus"] = "BLOCKED"
         self.rounds(minutes=1)
         self.assertEqual(self.asked_to_merge, [])
@@ -303,11 +351,16 @@ class PullRequests(Case):
     def test_work_on_the_owners_pull_request_goes_on_top_and_cancelling_leaves_it(self):
         theirs = self.existing()
         self.request["autoMergeRequest"] = {"mergeMethod": "SQUASH"}
+        self.assertRaises(Refused, self.tickets, ("Two", {"start": "mine"}), ("Three", {"start": "1"}))
+        self.assertEqual(self.asked_to_merge, [])
         ticket, = self.tickets(("Two and three", {"start": "mine"}))
         self.assertIn("--disable-auto", self.asked_to_merge[-1])
         self.rounds()
         self.assertEqual((self.t3.all[self.job(ticket, "build")["thread_id"]]["folder"] / "code").read_text(), "one\ntwo\nTHREE\n")
-        self.built(ticket, code="one\nTWO\nTHREE\n")
+        self.built(ticket, code="one\nTWO\nTHREE\n", draft="Only for hq.\n")
+        self.hand_back(self.job(ticket, "review"), BUG)
+        (self.t3.all[self.job(ticket, "fix")["thread_id"]]["folder"] / "draft").unlink()
+        self.hand_back(self.job(ticket, "fix"), DONE)
         self.hand_back(self.job(ticket, "review"), FINE)
         self.assertEqual(git(self.remote, "show", "mine:code"), "one\nTWO\nTHREE")
         # The host wants it up to date, and somebody asks something that needs no change
@@ -329,9 +382,39 @@ class PullRequests(Case):
         head = git(self.remote, "rev-parse", "mine")
         self.assertEqual(git(self.remote, "show", "mine:code"), "one\n2\nTHREE")
         self.assertLessEqual({theirs, before}, set(git(self.remote, "rev-list", "mine").splitlines()))
+        self.assertNotIn("Only for hq.", git(self.remote, "log", "-p", "mine"))
         self.use("cancel", manager=self.camera, task=self.task, why="not needed")
         self.rounds()
         self.assertEqual((self.request["state"], git(self.remote, "rev-parse", "mine")), ("OPEN", head))
+
+    def test_a_conflict_with_what_was_brought_up_to_date_before_still_gets_in(self):
+        self.existing()
+        ticket, = self.tickets(("Two and three", {"start": "mine"}))
+        self.rounds()
+        self.built(ticket, code="one\nTWO\nTHREE\n")
+        self.hand_back(self.job(ticket, "review"), FINE)
+        git(self.mine, "checkout", "--quiet", "main")
+        for name, text in (("more", "4\n"), ("code", "ONE\ntwo\nthree\n")):
+            (self.mine / name).write_text(text)
+            git(self.mine, "add", name)
+            git(self.mine, "commit", "--quiet", "-m", name)
+            git(self.mine, "push", "--quiet", "origin", "main")
+            self.request["mergeStateStatus"] = "BEHIND"
+            self.rounds(minutes=1)
+            self.request["mergeStateStatus"] = "CLEAN"
+        self.hand_back(self.job(ticket, "fix"), DONE | {"message": ""}, code="ONE\nTWO\nTHREE\n")
+        self.hand_back(self.job(ticket, "review"), FINE)
+        self.rounds(minutes=1)
+        self.assertEqual(git(self.remote, "show", "mine:code"), "ONE\nTWO\nTHREE")
+        self.assertIn("It does it.", git(self.remote, "log", "-1", "--format=%B", "mine"))
+        self.assertIn("is ready", self.acts()[-1])
+
+    def test_going_live_needs_up_to_date_requests_and_built_things(self):
+        self.existing()
+        self.store.run("UPDATE projects SET settings = ?", '{"branch": "main", "merge": "direct", "deploys": true}')
+        self.engine.refuses_old_requests = lambda repo, branch: False
+        self.assertRaises(Refused, self.tickets, ("Two", {"start": "1"}))
+        self.assertRaises(Refused, self.tickets, ("Two", {"stop": "reviewed"}), ("Three", {"waits_for": ["Two"]}))
 
     def test_code_by_others_runs_only_on_the_owners_yes_and_a_fork_never(self):
         self.existing()
@@ -544,7 +627,33 @@ class Agents(Case):
         # As after a restore, which doesn't know the newest agents
         (work / "900").mkdir()
         self.rounds(2, minutes=1.1)
-        self.assertEqual({folder.name for folder in work.iterdir()}, {"900", str(self.job(ticket, "review")["id"])})
+        # The reviewer reads where the work was done
+        built, review = self.engine.jobs(ticket)
+        self.assertEqual({folder.name for folder in work.iterdir()}, {"900", str(built["id"])})
+        self.assertEqual(self.t3.all[review["thread_id"]]["folder"], work / str(built["id"]))
+        self.hand_back(review, FINE)
+        self.rounds(2, minutes=1.1)
+        self.assertEqual([folder.name for folder in work.iterdir()], ["900"])
+        self.assertTrue(all(self.t3.all[job["thread_id"]]["archived"] for job in (built, review)))
+
+    def test_agents_that_only_read_share_one_folder_which_stays_put_while_they_do(self):
+        first, = self.tickets(("What is it", {"research": True}))
+        self.rounds()
+        code = self.folder / "hq/projects/1/code"
+        at = git(code, "rev-parse", "HEAD")
+        (self.mine / "code").write_text("newer\n")
+        git(self.mine, "commit", "--quiet", "-am", "Newer")
+        git(self.mine, "push", "--quiet", "origin", "main")
+        second, = self.tickets(("And this", {"research": True}))
+        self.rounds()
+        self.assertEqual((git(code, "rev-parse", "HEAD"), self.job(second, "research")["code"]), (at, git(self.mine, "rev-parse", "HEAD")))
+        for ticket in (first, second):
+            self.assertIsNone(self.t3.all[self.job(ticket, "research")["thread_id"]]["folder"])
+            self.hand_back(self.job(ticket, "research"), REPORT)
+        self.tickets(("And that", {"research": True}))
+        self.rounds()
+        self.assertEqual((code / "code").read_text(), "newer\n")
+        self.assertFalse((code.parent / "work").exists())
 
     def test_a_follow_up_goes_to_the_agent_that_did_the_research(self):
         ticket, = self.tickets(("What is it", {"research": True}))

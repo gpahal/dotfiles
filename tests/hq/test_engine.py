@@ -1,6 +1,7 @@
 """The loop, against a played T3 Code and real Git: what merges, what is started twice, and what is lost."""
 
 import json
+import threading
 import unittest
 
 import repo as repos
@@ -250,8 +251,11 @@ class PullRequests(Case):
         self.assertNotIn("Only for hq.", str(self.said) + git(self.remote, "log", "--format=%B", f"hq/{self.ticket}"))
         self.assertIn("is ready: https://host/1", self.acts()[-1])
         self.check("ACTION_REQUIRED")
+        self.request["mergeable"] = "UNKNOWN"
         self.rounds(1)
         self.assertRaises(Refused, self.use, "finish_task", manager=self.camera, task=self.task)
+        self.request["mergeable"] = "MERGEABLE"
+        self.rounds(minutes=1)
         self.check("SUCCESS")
         self.rounds(minutes=1)
         self.assertEqual(sum("is ready: https://host/1" in act for act in self.acts()), 2)
@@ -360,10 +364,59 @@ class PullRequests(Case):
         self.rounds()
         self.built(ticket, code="one\nTWO\nTHREE\n")
         self.hand_back(self.job(ticket, "review"), FINE)
+        self.rounds(minutes=1)
+        self.use("finish_task", manager=self.camera, task=self.task)
+        # Long enough for the saved code of closed tasks to go
+        self.at += 31 * 86400
+        self.engine.forget_old(self.store.one("SELECT * FROM projects"))
         git(self.mine, "push", "--quiet", "--force", "origin", f"{before}:main")
         self.rounds(minutes=1)
         self.assertEqual(self.state(ticket), "stopped")
-        self.assertIn("rolled back", self.acts()[-1])
+        self.assertIn("rolled back", self.store.one("SELECT text FROM events WHERE ticket_id = ? AND kind = 'act' ORDER BY id DESC", ticket)["text"])
+
+    def test_where_merging_deploys_an_open_one_with_untested_code_is_made_again(self):
+        self.rounds(minutes=1)
+        name = f"hq/{self.ticket}"
+        # As an older hq left it: open, with the agent's own words, and its tests no longer count
+        old = git(self.remote, "-c", "user.name=hq", "-c", "user.email=hq@example.com", "commit-tree", f"{name}^{{tree}}", "-p", f"{name}^", "-m", "Private")
+        git(self.remote, "update-ref", f"refs/heads/{name}", old)
+        self.store.run("UPDATE jobs SET code = ? WHERE kind = 'merge'", old)
+        self.store.run("UPDATE projects SET settings = ?", '{"branch": "main", "merge": "pull request", "deploys": true}')
+        self.rounds(minutes=1)
+        self.hand_back(self.job(self.ticket, "full tests"), {"command": "all", "minutes": 1, "failures": []})
+        self.says_yes("deploy", manager=self.camera, tickets=[self.ticket])
+        self.rounds()
+        self.assertNotIn("Private", git(self.remote, "log", "--format=%B", name))
+
+    def test_the_folder_stays_put_for_one_that_begins_while_another_looks_who_reads(self):
+        self.existing()
+        self.tickets(("What is it", {"research": True}), ("Review it", {"start": "mine", "stop": "report"}))
+        looked, began, looks, first = threading.Event(), threading.Event(), [], []
+        read, launch, organize = self.store.all, self.t3.launch, self.t3.organize
+
+        def reads(sql, *given):
+            rows = read(sql, *given)
+            if "AND ended_at IS NULL AND id != ?" in sql:
+                looks.append(sql)
+                if len(looks) == 2:
+                    looked.set()
+                    began.wait(5)
+            return rows
+
+        def launches(*given):
+            if not first:
+                first.append(given[-1])
+                looked.wait(5)
+            return launch(*given)
+
+        def organizes(*given):
+            began.set()
+            return organize(*given)
+        self.store.all, self.t3.launch, self.t3.organize = reads, launches, organizes
+        self.rounds(1)
+        self.assertTrue(looked.is_set())
+        job = self.store.get("jobs", int(first[0].split("-")[1]))
+        self.assertEqual(git(self.folder / "hq/projects/1/code", "rev-parse", "HEAD"), job["code"])
 
     def test_two_reviewers_who_start_together_find_its_code(self):
         mine = self.existing()

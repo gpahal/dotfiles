@@ -72,8 +72,8 @@ class Engine:
         self._brought_up = set()
         # Merges whose pull request only waits for the owner, with what the host said of it then
         self._ready = {}
-        # When one of those last stopped being so, since from then on everything is news again
-        self._turned = {}
+        # All that were ready when the host last knew, and when one last stopped being so. From then on everything is news again
+        self._told, self._turned = set(), {}
         # Agents whose thread was put away, so one the owner takes out again stays
         self._archived = set()
         # Threads of deleted managers, archived once their last turn ends
@@ -601,7 +601,9 @@ class Engine:
         repo, branch = self.repo(project), self.branch(project)
         # The newest reviews. A fix that only answered comments has none of its own, since they still count
         reviewed = [job for job in self.jobs(ticket["id"]) if job["kind"] == "review" and steps.result(job)][-ticket["reviewers"]:]
-        taken = list(filter(None, (repo.kept(job["id"]) for job in reviewed)))
+        taken = [repo.kept(job["id"]) for job in reviewed]
+        if not all(taken):
+            raise repos.Refused("nothing says any more which code its review took for merged, so it needs a new one")
         if onto:
             taken += repo.brought_in(onto, ticket["start_code"])
         if not all(repo.contains(branch, commit) for commit in taken):
@@ -637,10 +639,12 @@ class Engine:
         if job["kind"] in steps.READING:
             folder = self.folder(project, job)
             with self._moving:
+                # Before the jobs are read, since one that has begun meanwhile has its thread there
+                opening = set(self._opening)
                 # It moves only while nobody else reads in it. The agent is told to look which commit it is at
                 if not any(self.folder(project, other) == folder for other in self.store.all(
                         "SELECT * FROM jobs WHERE project_id = ? AND ended_at IS NULL AND id != ?", project["id"], job["id"])
-                        if other["kind"] in steps.READING and (other["thread_id"] or other["id"] in self._opening)):
+                        if other["kind"] in steps.READING and (other["thread_id"] or other["id"] in opening)):
                     repo.show(folder, job["code"])
                 self._opening.add(job["id"])
         else:
@@ -987,11 +991,12 @@ class Engine:
             self.end_merge(project, job, {"problem": f"the pull request goes to {found['baseRefName']}, not to {settings['branch']}: {found['url']}"})
         elif state == "CLOSED" and (head == job["code"] or self.adds_to(ticket, settings)):
             self.end_merge(project, job, {"problem": f"the pull request was closed without merging: {found['url']}"})
+        elif settings["deploys"] and not self.was_tested(job):
+            # Also when it is there already, as an older hq left it
+            self.end_merge(project, job, {"moved": True})
         elif head != job["code"] or self.adds_to(ticket, settings) and job["id"] not in self._brought_up:
             # This job's code isn't there yet. An older request of this ticket may be, open or closed
-            if settings["deploys"] and not self.was_tested(job):
-                self.end_merge(project, job, {"moved": True})
-            elif self.may_push(project, ticket):
+            if self.may_push(project, ticket):
                 self.open_request(project, job, ticket, settings, name, found, ours)
         elif found["mergeable"] == "CONFLICTING":
             self.end_merge(project, job, {"conflicts": ["see git status"], "waited": True})
@@ -1003,8 +1008,10 @@ class Engine:
             self._looked[job["id"]] = self.store.now()
             if self.look_after(project, job, ticket, settings, name, found):
                 self._ready[job["id"]] = says
-            elif was_ready and found["mergeable"] != "UNKNOWN":
+                self._told.add(job["id"])
+            elif job["id"] in self._told and found["mergeable"] != "UNKNOWN":
                 # The host works that out again each time the branch moves, which is no news
+                self._told.discard(job["id"])
                 self._turned[job["id"]] = self.store.now()
 
     @staticmethod
@@ -1089,7 +1096,8 @@ class Engine:
             self.store.change("jobs", job["id"], code=made)
         there = repo.there(name)
         # Only the comments needed an answer, so the reviews and checks there still count
-        same = found["state"] == "OPEN" and there in ours and (there == made or not self.adds_to(ticket, settings) and
+        kept = not settings["deploys"] or self.was_tested(job | {"code": there})
+        same = found["state"] == "OPEN" and there in ours and kept and (there == made or not self.adds_to(ticket, settings) and
                                                                not self.went_on(repo, there, settings["branch"]) and repo.git("rev-parse", f"{there}^{{tree}}") == repo.git("rev-parse", f"{made}^{{tree}}"))
         if same:
             made = there
@@ -1419,6 +1427,7 @@ class Engine:
         old = {str(job["id"]) for job in self.store.all(
             "SELECT jobs.id FROM jobs JOIN tickets ON tickets.id = ticket_id JOIN tasks ON tasks.id = task_id WHERE project_id = ? "
             # The last thing said about a task is that it was finished or cancelled
-            "AND tasks.state != 'open' AND (SELECT max(at) FROM events WHERE task_id = tasks.id) < ?", project["id"], self.store.now() - SAVED_FOR)}
+            # One whose pull request waits for the owner is still open in a finished task
+            "AND tasks.state != 'open' AND tickets.state NOT IN ('open', 'stopped') AND (SELECT max(at) FROM events WHERE task_id = tasks.id) < ?", project["id"], self.store.now() - SAVED_FOR)}
         saved = repo.git("for-each-ref", "--format=%(refname:lstrip=2)", repos.SAVED).splitlines()
         repo.forget(old.intersection(saved))

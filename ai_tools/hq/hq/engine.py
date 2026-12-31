@@ -1004,7 +1004,7 @@ class Engine:
             self.end_merge(project, job, {"moved": True, "waited": True})
         elif was_ready == says and self.store.now() - self._looked.get(job["id"], 0) < MINUTE:
             self._ready[job["id"]] = says
-        elif was_ready or self.store.now() - self._looked.get(job["id"], 0) >= MINUTE:
+        elif was_ready or job["id"] in self._told and found["mergeable"] != "UNKNOWN" or self.store.now() - self._looked.get(job["id"], 0) >= MINUTE:
             self._looked[job["id"]] = self.store.now()
             if self.look_after(project, job, ticket, settings, name, found):
                 self._ready[job["id"]] = says

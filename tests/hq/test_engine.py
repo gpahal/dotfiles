@@ -254,8 +254,9 @@ class PullRequests(Case):
         self.request["mergeable"] = "UNKNOWN"
         self.rounds(1)
         self.assertRaises(Refused, self.use, "finish_task", manager=self.camera, task=self.task)
+        # Shorter than the minute between two close looks
         self.request["mergeable"] = "MERGEABLE"
-        self.rounds(minutes=1)
+        self.rounds(1)
         self.check("SUCCESS")
         self.rounds(minutes=1)
         self.assertEqual(sum("is ready: https://host/1" in act for act in self.acts()), 2)

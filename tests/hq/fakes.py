@@ -1,6 +1,7 @@
 """What the hq tests share: T3 Code played by a few lines, real Git repos, and a clock the test moves."""
 
 import datetime
+import os
 import pathlib
 import subprocess
 import tempfile
@@ -155,7 +156,8 @@ class Case(unittest.TestCase):
     """A project called robot with one manager, camera."""
 
     def setUp(self):
-        folder = tempfile.TemporaryDirectory()
+        # In memory where there is one, since each new database waits for the disk, seconds long while others write to it
+        folder = tempfile.TemporaryDirectory(dir="/dev/shm" if os.access("/dev/shm", os.W_OK) else None)
         self.addCleanup(folder.cleanup)
         self.folder = pathlib.Path(folder.name)
         self.at = START
@@ -177,8 +179,6 @@ class Case(unittest.TestCase):
         if hasattr(self, "store"):
             self.store.close()
         self.store = storage.Store(self.folder / "hq/hq.db", clock=lambda: self.at)
-        # No test cuts the power, and waiting for a busy disk makes them take 20 times as long
-        self.store._db.execute("PRAGMA synchronous = OFF")
         if not hasattr(self, "closing"):
             self.closing = True
             self.addCleanup(lambda: self.store.close())

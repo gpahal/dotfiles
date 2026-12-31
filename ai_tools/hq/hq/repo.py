@@ -61,7 +61,8 @@ def owner_repo(folder):
     if url:
         url = full(url)
         with tempfile.TemporaryDirectory() as copy:
-            git("init", "--quiet", folder=copy)
+            # hq's copy is on no branch, so settings for a branch don't reach it. None are for this one
+            git("init", "--quiet", "--initial-branch=hq-without-a-branch", folder=copy)
             git("config", "remote.origin.url", url, folder=copy)
             if used(folder) != used(copy):
                 raise Refused("hq's own copy would fetch or push somewhere else than this checkout does. Its origin has several addresses, an address "

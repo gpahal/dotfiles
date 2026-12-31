@@ -2,7 +2,8 @@
 set -euo pipefail
 
 # Install Claude Code and set both accounts' settings, status line, hooks, and instructions.
-# The subagent hook starts a Fable lead's subagents on Opus, and every lead's at its own effort. The
+# The subagent hook starts a Fable lead's subagents on Opus, and every lead's at its own effort, and
+# refuses a worktree for one that only reads. The
 # manager hook gives a manager's thread hq's hand-over with each message and after compaction.
 #
 # The main account uses Claude Code's default home, ~/.claude, and the backup account ~/.claude-backup,
@@ -348,9 +349,13 @@ claude_code_settings() {
         # group gets the matcher, unless it is null.
         def add_hook($command; $timeout; $matcher):
             (. // []) as $groups
+            # One with a matcher gets a group of its own, since a group it shares has a matcher for the others too
+            | ($groups | map(if $matcher != null and any(.hooks[]?; .command == $command) and any(.hooks[]?; .command != $command)
+                then .hooks |= map(select(.command != $command)) else . end)) as $groups
             | if any($groups[].hooks[]?; .command == $command) then
-                $groups | map(if (.hooks | type) == "array" then
-                        .hooks |= map(if .command == $command then .type = "command" | .timeout = $timeout else . end)
+                $groups | map(if any(.hooks[]?; .command == $command) then
+                        (if $matcher != null then .matcher = $matcher else . end)
+                        | .hooks |= map(if .command == $command then .type = "command" | .timeout = $timeout else . end)
                     else . end)
               else $groups + [(if $matcher == null then {} else {"matcher": $matcher} end)
                   + {"hooks": [{"type": "command", "command": $command, "timeout": $timeout}]}] end;
@@ -394,7 +399,7 @@ claude_code_settings() {
     fi
     hook="$CLAUDE_CODE_SUBAGENT_HOOK_COMMAND"
     if "$register_subagent_hook"; then
-        settings+='| .hooks.PreToolUse |= add_hook("'"$hook"'"; 10; "Agent")
+        settings+='| .hooks.PreToolUse |= add_hook("'"$hook"'"; 10; "Agent|mcp__t3-code__delegate_task")
             | .hooks.PostModelSwitch |= add_hook("'"$hook"'"; 10)'
     else
         settings+='| remove_hook("PreToolUse"; "'"$hook"'")

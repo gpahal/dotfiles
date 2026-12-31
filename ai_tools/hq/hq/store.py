@@ -14,7 +14,15 @@ import threading
 import time
 
 SCHEMA = pathlib.Path(__file__).with_name("schema.sql")
-VERSION = 1
+VERSION = 2
+# What brings an older database to each version
+CHANGES = {
+    2: """ALTER TABLE tickets ADD COLUMN stop TEXT CHECK (stop IN ('report', 'reviewed', 'pull request', 'merged pull request'));
+          ALTER TABLE tickets ADD COLUMN start TEXT;
+          ALTER TABLE tickets ADD COLUMN start_code TEXT;
+          -- What version 1 made to go live has the agent's own words in it, so it is made and tested again
+          UPDATE jobs SET code = NULL WHERE kind = 'full tests' AND ticket_id IN (SELECT id FROM tickets WHERE state IN ('open', 'stopped'));""",
+}
 BACKUPS_KEPT = 2
 
 
@@ -110,6 +118,9 @@ class Store:
             raise RuntimeError(f"{self.path} is from a newer hq. Run bash setup.sh hq from the newest dotfiles.")
         if version == 0:
             self._db.executescript(f"BEGIN IMMEDIATE; {SCHEMA.read_text()}; PRAGMA user_version = {VERSION}; COMMIT;")
+        else:
+            for newer in range(version + 1, VERSION + 1):
+                self._db.executescript(f"BEGIN IMMEDIATE; {CHANGES[newer]} PRAGMA user_version = {newer}; COMMIT;")
 
     def close(self):
         with self._lock:

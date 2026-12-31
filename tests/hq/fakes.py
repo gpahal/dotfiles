@@ -14,7 +14,7 @@ import t3 as t3_code
 import tools
 
 START = datetime.datetime(2027, 1, 4, 10, 0).timestamp()
-DONE = {"result": "done", "summary": "Did it.", "tested": "All of it.", "not_tested": ""}
+DONE = {"result": "done", "summary": "Did it.", "message": "It does it.", "tested": "All of it.", "not_tested": "", "reply": ""}
 FINE = {"bugs": [], "testing": "Good.", "pictures": []}
 BUG = {"bugs": [{"what": "It breaks.", "shown": "Run it."}], "testing": "Thin.", "pictures": []}
 REPORT = {"result": "done", "summary": "Yes.", "report": "Long.", "unsure": ""}
@@ -64,7 +64,7 @@ class T3:
             raise t3_code.Unreachable("down")
         if request not in self.requests:
             self.requests[request] = thread = f"agent-{len(self.requests) + 1}"
-            self.new(thread, title=title, folder=pathlib.Path(folder), model=model, project=project)
+            self.new(thread, title=title, folder=folder and pathlib.Path(folder), model=model, project=project)
             self._run(thread, message, "agent")
         if self.lose_answers:
             raise Killed
@@ -198,6 +198,11 @@ class Case(unittest.TestCase):
 
     def use(self, tool, **given):
         return self.tools.use(tool, given)
+
+    def says_yes(self, tool, **given):
+        question = self.use(tool, **given).partition("\n\n")[2]
+        self.t3.all["thread-camera"]["answered"].append((question, "Yes"))
+        return self.use(tool, **given)
 
     def tickets(self, *tickets, manager=None):
         """A task with these tickets, given as (title, extra fields). Returns their numbers."""

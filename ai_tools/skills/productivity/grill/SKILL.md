@@ -1,10 +1,14 @@
 ---
 name: grill
-description: Interview me about unresolved design choices and tradeoffs.
+description: Interviews me about a plan or idea until the open choices are settled.
+argument-hint: "[plan or idea]"
 ---
 
-Interview on request or when a calling workflow needs linked decisions. Follow its question limits, opt-outs and stopping rule. A standalone interview grants no implementation authority.
+# Grill
 
-1. Map unresolved choices and their dependencies. Check facts yourself before asking. Stay focused. Broad searches and delegation each need authorization.
-2. Group consequential choices with settled prerequisites. Use the question tool. Give each a self-contained question and 2–4 distinct options with effects, costs and commitments. Put the recommendation first and explain why. Allow free text. Split large groups to fit the tool. If unavailable and allowed, use numbered questions in chat.
-3. Wait for answers. Never infer assent from silence. Recompute dependencies, reuse decisions and ask only newly actionable questions. For standalone interviews finish with every fact checked, no unresolved branches and shared understanding confirmed.
+Settle what is still open in a plan. This decides things. It builds nothing.
+
+1. List the open choices and which ones hang on others. Look up what the code or documentation can answer.
+2. Ask what matters most and can be answered now, through the question tool. Make each question understandable on its own, with 2 to 4 options, your recommendation first, and what each gains and costs. Put related questions together.
+3. Push back on answers that conflict with each other, with the code or with the goal. Bring up the failure nobody mentioned.
+4. Work out what is open after each round, and ask again. Silence is no answer. Stop when nothing that changes the result is left, or when the owner says so. Then sum up the decisions, with what you assumed.

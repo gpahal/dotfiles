@@ -1,11 +1,15 @@
 ---
 name: diagnose
-description: Find why a bug or slowdown happens now.
+description: Finds why a bug or slowdown happens now.
+argument-hint: "[what goes wrong]"
 ---
 
-Explain a current failure. A diagnosis request alone permits no repo edits or fixes. Redact secrets from every artifact, command and result. Explain any skipped step.
+# Diagnose
 
-1. Reproduce the exact symptom with one quick unattended command. Show the command and redacted failure. Minimize the case. For flakes pin conditions and measure reproduction rate. For human-only triggers adapt [the capture template](scripts/hitl-loop.template.sh) privately with permission and request only the redacted capture. Without a reliable reproduction stop and request access, redacted evidence or approval for instrumentation.
-2. Show 3–5 ranked hypotheses before testing. Test predictions against evidence. For slowdowns baseline and profile before bisecting. Only with permission add uniquely tagged temporary instrumentation. Report the cause and remaining uncertainty. Stop here unless asked to fix.
-3. For an authorized fix, first reproduce in a regression test at a suitable public interface if uncovered. Document a missing interface. Make the minimal fix. Rerun the original command and checks. Record the cause in any requested commit or PR.
-4. On every exit remove your temporary logs and harnesses and verify the unique tag is gone. Preserve user changes and requested artifacts.
+Find the cause. Fix it only if asked, with the feature skill. Keep secrets out of commands and output.
+
+1. **Reproduce it** with one quick command that needs nobody, and make the case as small as you can. For one that comes and goes, measure how often. For one that needs a person, adapt [the capture script](scripts/hitl-loop.template.sh) and ask the owner to run it. If you can't reproduce it, say what access or evidence you need.
+2. **List three to five possible causes**, likeliest first, each with something you can check that would rule it out. Then check them. For a slowdown, measure and profile first. Tag any logging you add, so you can find it again.
+3. **Report the cause**, the evidence that leads to it, what you ruled out, and what is still uncertain. Suggest the fix, and what let this through.
+
+Remove your logging and scripts at the end, and check that none is left.

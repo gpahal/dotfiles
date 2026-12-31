@@ -1,0 +1,3 @@
+interface:
+  display_name: "Clean Docs"
+  short_description: "Make docs, agent files and comments correct and short"

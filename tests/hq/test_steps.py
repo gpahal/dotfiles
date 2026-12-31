@@ -51,6 +51,17 @@ class NextStep(unittest.TestCase):
         self.is_next("stop", *same)
         self.is_next("start review", *same, ("fix", "a", DONE), said=[4])
 
+    def test_three_rounds_on_a_pull_request_stop_it_even_if_nothing_had_to_change(self):
+        asked = {"feedback": "Why?", "checks": False, "seen": ["c"]}
+        jobs = [("build", "a", DONE), ("review", "a", FINE), ("merge", "a", asked)]
+        self.is_next("start fix", *jobs)
+        jobs += [("fix", "a", DONE), ("merge", "a", asked)]
+        self.is_next("start fix", *jobs)
+        jobs += [("fix", "a", DONE), ("merge", "a", asked)]
+        self.is_next("stop", *jobs)
+        self.is_next("merge", *jobs, ("fix", "a", DONE), said=[7])
+        self.is_next("start fix", *jobs, ("fix", "a", DONE), ("merge", "a", asked), said=[7])
+
     def test_an_agent_that_ended_without_a_result_is_replaced_once(self):
         found, step = self.after(("build", "a", None))
         self.assertEqual((found, step.avoid), ("start build", ("model 1",)))

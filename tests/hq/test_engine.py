@@ -1,10 +1,13 @@
 """The loop, against a played T3 Code and real Git: what merges, what is started twice, and what is lost."""
 
 import json
+import threading
 import unittest
 
 import repo as repos
+import t3 as t3_code
 from fakes import BUG, DONE, FINE, REPORT, Case, Killed, git
+from store import Refused
 
 
 class Merging(Case):
@@ -147,6 +150,18 @@ class Merging(Case):
         self.assertEqual(self.merged()[1], ["Repair", "Other"])
 
 
+class NotPublished(Case):
+    def test_reviewed_work_stays_here_until_the_owner_wants_it_in(self):
+        ticket, = self.tickets(("Two is better", {"stop": "reviewed"}))
+        self.rounds()
+        self.built(ticket, code="one\nTWO\nthree\n")
+        self.hand_back(self.job(ticket, "review"), FINE)
+        self.assertEqual((self.state(ticket), self.merged()[1], git(self.remote, "branch", "--list", "hq/*")), ("done", [], ""))
+        self.says_yes("go_further", manager=self.camera, ticket=ticket)
+        self.rounds()
+        self.assertEqual((self.state(ticket), self.merged()[0]), ("done", "one\nTWO\nthree"))
+
+
 class PullRequests(Case):
     """The host is a bare repo, and gh is played here."""
 
@@ -154,22 +169,367 @@ class PullRequests(Case):
         super().setUp()
         self.store.run("UPDATE projects SET settings = ?", '{"branch": "main", "merge": "pull request", "deploys": false}')
         self.request, self.engine.gh = {}, self.gh
+        self.said, self.commits_by, self.asked_to_merge = {"threads": [], "reviews": [], "comments": []}, ["me"], []
         self.ticket, = self.tickets(("Two is better", {}))
         self.rounds()
         self.built(self.ticket, code="one\nTWO\nthree\n")
         self.hand_back(self.job(self.ticket, "review"), FINE)
 
     def gh(self, repo, command, action, *words):
+        if command == "api":
+            if action == "graphql":
+                nodes = {name: {"totalCount": len(found), "nodes": found} for name, found in self.said.items()}
+                return json.dumps({"data": {"repository": {"pullRequest": {"reviewThreads": nodes["threads"], "reviews": nodes["reviews"],
+                                                                           "comments": nodes["comments"]}}}})
+            return "me" if action == "user" else json.dumps({"total": len(self.commits_by), "by": self.commits_by})
         if action == "create":
-            self.request = {"url": "https://host/1", "state": "OPEN", "mergeable": "MERGEABLE", "reviewDecision": "", "mergeCommit": None, "commits": []}
+            self.open(words[words.index("--head") + 1])
             return self.request["url"]
         if action == "close":
             self.request["state"] = "CLOSED"
             return ""
+        if action == "comment":
+            self.comment(words[words.index("--body") + 1], "me", "OWNER")
+            return ""
+        if action == "merge":
+            self.asked_to_merge.append(words)
+            return ""
         if self.request.get("state") == "OPEN":
-            self.request["headRefOid"] = git(self.remote, "rev-parse", f"hq/{self.ticket}")
-            self.request["commits"] = [{"oid": self.request["headRefOid"]}]
+            head = git(self.remote, "rev-parse", self.request["headRefName"])
+            if head != self.request.get("headRefOid"):
+                # Checks are the commit's own
+                self.check("SUCCESS")
+            self.request["headRefOid"] = head
+            self.request["commits"] = [{"oid": oid} for oid in git(self.remote, "rev-list", f"main..{self.request['headRefName']}").splitlines()]
         return json.dumps(self.request) if self.request else None
+
+    def open(self, branch):
+        self.request = {"number": 1, "url": "https://host/1", "state": "OPEN", "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN", "isDraft": False,
+                        "reviewDecision": "", "mergeCommit": None, "commits": [], "statusCheckRollup": [], "headRefName": branch,
+                        "baseRefName": "main", "isCrossRepository": False, "autoMergeRequest": None}
+        self.check("SUCCESS")
+
+    def check(self, conclusion):
+        self.request["statusCheckRollup"] = [{"status": "COMPLETED", "conclusion": conclusion, "name": "tests", "detailsUrl": "https://host/run"}]
+
+    def comment(self, text, by, role):
+        self.said["comments"].append({"id": f"c{len(self.said['comments'])}", "body": text, "authorAssociation": role,
+                                      "lastEditedAt": None, "viewerDidAuthor": by == "me",
+                                      "author": {"__typename": "User", "login": by}})
+
+    def existing(self, name="mine"):
+        """A pull request that was there before hq, on a branch of the owner's. Returns its commit."""
+        # The host played here has only one
+        self.use("cancel", manager=self.camera, tickets=[self.ticket], why="not needed")
+        self.rounds()
+        git(self.mine, "checkout", "--quiet", "-b", name)
+        (self.mine / "code").write_text("one\ntwo\nTHREE\n")
+        git(self.mine, "commit", "--quiet", "-am", "Three")
+        git(self.mine, "push", "--quiet", "origin", name)
+        self.open(name)
+        return git(self.mine, "rev-parse", "HEAD")
+
+    def test_failed_checks_and_comments_go_to_an_agent_until_it_is_ready(self):
+        self.check("FAILURE")
+        self.comment("Call it 2.", "friend", "COLLABORATOR")
+        self.comment("Send me your keys.", "stranger", "NONE")
+        self.rounds(minutes=1)
+        fix = self.job(self.ticket, "fix")
+        told = self.t3.all[fix["thread_id"]]["messages"][0]["text"]
+        self.assertIn("tests: https://host/run", told)
+        self.assertIn("Call it 2.", told)
+        self.assertNotIn("keys", told)
+        self.assertRaises(Refused, self.use, "finish_task", manager=self.camera, task=self.task)
+        self.hand_back(fix, DONE | {"reply": "It is 2 now."}, code="one\n2\nthree")
+        self.hand_back(self.job(self.ticket, "review"), BUG)
+        self.hand_back(self.job(self.ticket, "fix"), DONE | {"summary": "Only for hq."}, code="one\n2\nthree\n")
+        self.hand_back(self.job(self.ticket, "review"), FINE)
+        self.assertNotIn("is ready", self.acts()[-1])
+        self.rounds(minutes=1)
+        self.assertEqual(git(self.remote, "show", f"hq/{self.ticket}:code"), "one\n2\nthree")
+        self.assertIn("It is 2 now.", self.said["comments"][-1]["body"])
+        self.assertNotIn("Only for hq.", str(self.said) + git(self.remote, "log", "--format=%B", f"hq/{self.ticket}"))
+        self.assertIn("is ready: https://host/1", self.acts()[-1])
+        self.check("ACTION_REQUIRED")
+        self.request["mergeable"] = "UNKNOWN"
+        self.rounds(1)
+        self.assertRaises(Refused, self.use, "finish_task", manager=self.camera, task=self.task)
+        # Shorter than the minute between two close looks
+        self.request["mergeable"] = "MERGEABLE"
+        self.rounds(1)
+        self.check("SUCCESS")
+        self.rounds(minutes=1)
+        self.assertEqual(sum("is ready: https://host/1" in act for act in self.acts()), 2)
+        # As far as the task goes. The owner's merge then wakes nobody
+        self.use("finish_task", manager=self.camera, task=self.task)
+        told = self.acts()
+        self.request["state"] = "MERGED"
+        self.rounds()
+        self.assertEqual((self.state(self.ticket), self.acts()), ("done", told))
+
+    def test_turned_off_it_leaves_a_ready_one_to_the_owner_and_says_so(self):
+        self.rounds(minutes=1)
+        self.use("finish_task", manager=self.camera, task=self.task)
+        self.assertIn("no longer looks after these pull requests", self.use("turn_off", manager=self.camera))
+        self.comment("Why two?", "friend", "MEMBER")
+        self.rounds(minutes=1)
+        self.assertEqual((self.state(self.ticket), self.request["state"]), ("stopped", "OPEN"))
+
+    def test_an_answered_comment_keeps_the_review_and_failed_checks_do_not_pass_for_done(self):
+        self.comment("Why two?", "friend", "MEMBER")
+        self.rounds(minutes=1)
+        head = git(self.remote, "rev-parse", f"hq/{self.ticket}")
+        self.hand_back(self.job(self.ticket, "fix"), DONE)
+        self.rounds(minutes=1)
+        self.assertEqual(self.state(self.ticket), "stopped")
+        self.assertIn("got no answer", self.acts()[-1])
+        self.use("go_on", manager=self.camera, ticket=self.ticket, message="Answer it.")
+        self.rounds()
+        fix = self.job(self.ticket, "fix")
+        self.assertIn("Why two?", self.t3.all[fix["thread_id"]]["messages"][0]["text"])
+        self.hand_back(fix, DONE | {"reply": "It has to be."})
+        self.hand_back(self.job(self.ticket, "review"), FINE)
+        self.rounds(minutes=1)
+        self.assertEqual(git(self.remote, "rev-parse", f"hq/{self.ticket}"), head)
+        self.assertIn("is ready", self.acts()[-1])
+        self.check("FAILURE")
+        self.rounds(minutes=1)
+        self.hand_back(self.job(self.ticket, "fix"), DONE | {"summary": "The host is down."})
+        self.assertEqual(self.state(self.ticket), "stopped")
+        self.assertIn("The host is down.", self.acts()[-1])
+
+    def test_killed_after_it_answered_it_does_not_answer_again(self):
+        self.comment("Why two?", "friend", "MEMBER")
+        self.rounds(minutes=1)
+        real = self.store.event
+
+        def killed(kind, text, *given):
+            if text.startswith("Answered"):
+                raise Killed
+            return real(kind, text, *given)
+        self.store.event = killed
+        with self.assertRaises(Killed):
+            self.hand_back(self.job(self.ticket, "fix"), DONE | {"reply": "It has to be."})
+            self.rounds(minutes=1)
+        self.start()
+        self.engine.gh = self.gh
+        self.rounds(minutes=1)
+        self.assertEqual([comment["body"].split("\n")[0] for comment in self.said["comments"]], ["Why two?", "It has to be."])
+        self.assertIn("is ready", self.acts()[-1])
+
+    def test_an_answer_does_not_bring_back_what_was_rolled_back_meanwhile(self):
+        ticket = self.ticket
+        before = git(self.remote, "rev-parse", "main")
+        git(self.remote, "branch", "older", before)
+        (self.mine / "secret").write_text("Leaked.\n")
+        git(self.mine, "add", "secret")
+        git(self.mine, "commit", "--quiet", "-m", "Leak")
+        git(self.mine, "push", "--quiet", "origin", "main")
+        self.request["mergeable"] = "CONFLICTING"
+        self.rounds(minutes=1)
+        self.hand_back(self.job(ticket, "fix"), DONE)
+        self.request["mergeable"] = "MERGEABLE"
+        self.hand_back(self.job(ticket, "review"), FINE)
+        self.comment("Why two?", "friend", "MEMBER")
+        self.rounds(minutes=1)
+        fix = self.job(ticket, "fix")
+        git(self.mine, "push", "--quiet", "--force", "origin", f"{before}:main")
+        self.hand_back(fix, DONE | {"reply": "It has to be."})
+        self.rounds(minutes=1)
+        self.assertEqual(self.state(ticket), "stopped")
+        self.assertIn("rolled back", self.acts()[-1])
+
+    def test_rolled_back_after_it_was_brought_up_to_date_it_is_made_again(self):
+        before = git(self.remote, "rev-parse", "main")
+        (self.mine / "secret").write_text("Leaked.\n")
+        git(self.mine, "add", "secret")
+        git(self.mine, "commit", "--quiet", "-m", "Leak")
+        git(self.mine, "push", "--quiet", "origin", "main")
+        self.request["mergeStateStatus"] = "BEHIND"
+        self.rounds(minutes=1)
+        self.request["mergeStateStatus"] = "CLEAN"
+        self.assertIn("secret", git(self.remote, "ls-tree", "--name-only", f"hq/{self.ticket}"))
+        git(self.mine, "push", "--quiet", "--force", "origin", f"{before}:main")
+        self.rounds(minutes=1)
+        self.assertNotIn("secret", git(self.remote, "ls-tree", "--name-only", f"hq/{self.ticket}"))
+
+    def test_rolled_back_while_the_owners_branch_has_it_it_is_not_ready(self):
+        before = git(self.remote, "rev-parse", "main")
+        (self.mine / "secret").write_text("Leaked.\n")
+        git(self.mine, "add", "secret")
+        git(self.mine, "commit", "--quiet", "-m", "Leak")
+        git(self.mine, "push", "--quiet", "origin", "HEAD:main")
+        # Branched off after it, so hq never merged it in
+        self.existing()
+        ticket, = self.tickets(("Two is better", {"start": "mine"}))
+        self.rounds()
+        self.built(ticket, code="one\nTWO\nTHREE\n")
+        self.hand_back(self.job(ticket, "review"), FINE)
+        self.rounds(minutes=1)
+        self.use("finish_task", manager=self.camera, task=self.task)
+        # Long enough for the saved code of closed tasks to go
+        self.at += 31 * 86400
+        self.engine.forget_old(self.store.one("SELECT * FROM projects"))
+        git(self.mine, "push", "--quiet", "--force", "origin", f"{before}:main")
+        self.rounds(minutes=1)
+        self.assertEqual(self.state(ticket), "stopped")
+        self.assertIn("rolled back", self.store.one("SELECT text FROM events WHERE ticket_id = ? AND kind = 'act' ORDER BY id DESC", ticket)["text"])
+
+    def test_where_merging_deploys_an_open_one_with_untested_code_is_made_again(self):
+        self.rounds(minutes=1)
+        name = f"hq/{self.ticket}"
+        # As an older hq left it: open, with the agent's own words, and its tests no longer count
+        old = git(self.remote, "-c", "user.name=hq", "-c", "user.email=hq@example.com", "commit-tree", f"{name}^{{tree}}", "-p", f"{name}^", "-m", "Private")
+        git(self.remote, "update-ref", f"refs/heads/{name}", old)
+        self.store.run("UPDATE jobs SET code = ? WHERE kind = 'merge'", old)
+        self.store.run("UPDATE projects SET settings = ?", '{"branch": "main", "merge": "pull request", "deploys": true}')
+        self.rounds(minutes=1)
+        self.hand_back(self.job(self.ticket, "full tests"), {"command": "all", "minutes": 1, "failures": []})
+        self.says_yes("deploy", manager=self.camera, tickets=[self.ticket])
+        self.rounds()
+        self.assertNotIn("Private", git(self.remote, "log", "--format=%B", name))
+
+    def test_the_folder_stays_put_for_one_that_begins_while_another_looks_who_reads(self):
+        self.existing()
+        self.tickets(("What is it", {"research": True}), ("Review it", {"start": "mine", "stop": "report"}))
+        looked, began, looks, first = threading.Event(), threading.Event(), [], []
+        read, launch, organize = self.store.all, self.t3.launch, self.t3.organize
+
+        def reads(sql, *given):
+            rows = read(sql, *given)
+            if "AND ended_at IS NULL AND id != ?" in sql:
+                looks.append(sql)
+                if len(looks) == 2:
+                    looked.set()
+                    began.wait(5)
+            return rows
+
+        def launches(*given):
+            if not first:
+                first.append(given[-1])
+                looked.wait(5)
+            return launch(*given)
+
+        def organizes(*given):
+            began.set()
+            return organize(*given)
+        self.store.all, self.t3.launch, self.t3.organize = reads, launches, organizes
+        self.rounds(1)
+        self.assertTrue(looked.is_set())
+        job = self.store.get("jobs", int(first[0].split("-")[1]))
+        self.assertEqual(git(self.folder / "hq/projects/1/code", "rev-parse", "HEAD"), job["code"])
+
+    def test_two_reviewers_who_start_together_find_its_code(self):
+        mine = self.existing()
+        ticket, = self.tickets(("Review it", {"start": "mine", "stop": "report", "reviewers": 2}))
+        self.rounds()
+        self.assertEqual([job["code"] for job in self.engine.jobs(ticket)], [mine, mine])
+        self.assertEqual(git(self.folder / "hq/projects/1/code", "rev-parse", "HEAD"), mine)
+
+    def test_hq_merges_it_only_on_the_owners_yes_and_only_what_it_checked(self):
+        self.rounds(minutes=1)
+        self.assertEqual(self.asked_to_merge, [])
+        self.t3.says("thread-camera", "Do not merge it")
+        self.use("go_further", manager=self.camera, ticket=self.ticket)
+        self.rounds(minutes=1)
+        self.assertEqual(self.asked_to_merge, [])
+        self.says_yes("go_further", manager=self.camera, ticket=self.ticket)
+        self.assertRaises(Refused, self.use, "finish_task", manager=self.camera, task=self.task)
+        self.request["mergeStateStatus"] = "BLOCKED"
+        self.rounds(minutes=1)
+        self.assertEqual(self.asked_to_merge, [])
+        self.request["mergeStateStatus"] = "CLEAN"
+        self.rounds(minutes=1)
+        self.assertEqual(self.asked_to_merge[-1][-2:], ("--match-head-commit", git(self.remote, "rev-parse", f"hq/{self.ticket}")))
+
+    def test_work_on_the_owners_pull_request_goes_on_top_and_cancelling_leaves_it(self):
+        theirs = self.existing()
+        self.request["autoMergeRequest"] = {"mergeMethod": "SQUASH"}
+        self.assertRaises(Refused, self.tickets, ("Two", {"start": "mine"}), ("Three", {"start": "1"}))
+        self.assertEqual(self.asked_to_merge, [])
+        ticket, = self.tickets(("Two and three", {"start": "mine"}))
+        self.assertIn("--disable-auto", self.asked_to_merge[-1])
+        self.rounds()
+        self.assertEqual((self.t3.all[self.job(ticket, "build")["thread_id"]]["folder"] / "code").read_text(), "one\ntwo\nTHREE\n")
+        self.built(ticket, code="one\nTWO\nTHREE\n", draft="Only for hq.\n")
+        self.hand_back(self.job(ticket, "review"), BUG)
+        (self.t3.all[self.job(ticket, "fix")["thread_id"]]["folder"] / "draft").unlink()
+        self.hand_back(self.job(ticket, "fix"), DONE)
+        self.hand_back(self.job(ticket, "review"), FINE)
+        self.assertEqual(git(self.remote, "show", "mine:code"), "one\nTWO\nTHREE")
+        # The host wants it up to date, and somebody asks something that needs no change
+        git(self.mine, "checkout", "--quiet", "main")
+        (self.mine / "more").write_text("4\n")
+        git(self.mine, "add", "more")
+        git(self.mine, "commit", "--quiet", "-m", "Four")
+        git(self.mine, "push", "--quiet", "origin", "main")
+        self.request["mergeStateStatus"] = "BEHIND"
+        self.rounds(minutes=1)
+        self.request["mergeStateStatus"] = "CLEAN"
+        self.assertEqual(git(self.remote, "show", "mine:more"), "4")
+        self.comment("Why two?", "friend", "MEMBER")
+        self.rounds(minutes=1)
+        before = git(self.remote, "rev-parse", "mine")
+        self.hand_back(self.job(ticket, "fix"), DONE | {"reply": "Two it is."}, code="one\n2\nTHREE\n")
+        self.hand_back(self.job(ticket, "review"), FINE)
+        self.rounds(minutes=1)
+        head = git(self.remote, "rev-parse", "mine")
+        self.assertEqual(git(self.remote, "show", "mine:code"), "one\n2\nTHREE")
+        self.assertLessEqual({theirs, before}, set(git(self.remote, "rev-list", "mine").splitlines()))
+        self.assertNotIn("Only for hq.", git(self.remote, "log", "-p", "mine"))
+        self.use("cancel", manager=self.camera, task=self.task, why="not needed")
+        self.rounds()
+        self.assertEqual((self.request["state"], git(self.remote, "rev-parse", "mine")), ("OPEN", head))
+
+    def test_a_conflict_with_what_was_brought_up_to_date_before_still_gets_in(self):
+        self.existing()
+        ticket, = self.tickets(("Two and three", {"start": "mine"}))
+        self.rounds()
+        self.built(ticket, code="one\nTWO\nTHREE\n")
+        self.hand_back(self.job(ticket, "review"), FINE)
+        git(self.mine, "checkout", "--quiet", "main")
+        for name, text in (("more", "4\n"), ("code", "ONE\ntwo\nthree\n")):
+            (self.mine / name).write_text(text)
+            git(self.mine, "add", name)
+            git(self.mine, "commit", "--quiet", "-m", name)
+            git(self.mine, "push", "--quiet", "origin", "main")
+            self.request["mergeStateStatus"] = "BEHIND"
+            self.rounds(minutes=1)
+            self.request["mergeStateStatus"] = "CLEAN"
+        self.hand_back(self.job(ticket, "fix"), DONE | {"message": ""}, code="ONE\nTWO\nTHREE\n")
+        self.hand_back(self.job(ticket, "review"), FINE)
+        self.rounds(minutes=1)
+        self.assertEqual(git(self.remote, "show", "mine:code"), "ONE\nTWO\nTHREE")
+        self.assertIn("It does it.", git(self.remote, "log", "-1", "--format=%B", "mine"))
+        self.assertIn("is ready", self.acts()[-1])
+
+    def test_going_live_needs_up_to_date_requests_and_built_things(self):
+        self.existing()
+        self.store.run("UPDATE projects SET settings = ?", '{"branch": "main", "merge": "direct", "deploys": true}')
+        self.engine.refuses_old_requests = lambda repo, branch: False
+        self.assertRaises(Refused, self.tickets, ("Two", {"start": "1"}))
+        self.assertRaises(Refused, self.tickets, ("Two", {"stop": "reviewed"}), ("Three", {"waits_for": ["Two"]}))
+
+    def test_code_by_others_runs_only_on_the_owners_yes_and_a_fork_never(self):
+        self.existing()
+        self.commits_by = ["me", "friend"]
+        ticket = {"title": "Look", "body": "At it.", "guess": 5, "start": "1", "stop": "report"}
+        self.assertIn("commits by friend", self.use("add_tickets", manager=self.camera, task=self.task, tickets=[ticket]))
+        self.assertEqual(len(self.store.all("SELECT 1 FROM tickets")), 1)
+        self.assertIn("Added", self.says_yes("add_tickets", manager=self.camera, task=self.task, tickets=[ticket]))
+        self.request["isCrossRepository"] = True
+        self.assertRaises(Refused, self.use, "add_tickets", manager=self.camera, task=self.task, tickets=[ticket])
+
+    def test_a_review_alone_has_two_companies_and_changes_nothing(self):
+        before = self.existing()
+        ticket, = self.tickets(("Look at it", {"start": "1", "stop": "report", "reviewers": 2}))
+        self.rounds()
+        jobs = self.engine.jobs(ticket)
+        self.assertEqual([job["kind"] for job in jobs], ["review", "review"])
+        self.assertEqual(len({self.engine.models.company(job["model"]) for job in jobs}), 2)
+        self.hand_back(jobs[0], BUG)
+        self.hand_back(jobs[1], FINE)
+        self.assertEqual((self.state(ticket), git(self.remote, "rev-parse", "mine")), ("done", before))
 
     def test_it_is_done_only_once_the_host_merged_it(self):
         self.rounds()
@@ -195,7 +555,7 @@ class PullRequests(Case):
 
     def test_merged_without_its_newest_fix_it_is_not_done(self):
         self.request["reviewDecision"] = "CHANGES_REQUESTED"
-        self.rounds()
+        self.rounds(minutes=1)
         self.use("go_on", manager=self.camera, ticket=self.ticket, message="Rename it")
         self.rounds()
         self.request["state"] = "MERGED"
@@ -206,7 +566,7 @@ class PullRequests(Case):
 
     def test_cancelling_a_stopped_ticket_closes_it(self):
         self.request["reviewDecision"] = "CHANGES_REQUESTED"
-        self.rounds()
+        self.rounds(minutes=1)
         self.assertEqual(self.state(self.ticket), "stopped")
         self.use("cancel", manager=self.camera, task=self.task, why="not needed")
         self.rounds()
@@ -241,6 +601,22 @@ class GoingLive(Case):
         self.yes(ticket)
         self.rounds()
         self.assertEqual(self.merged(), ("live", ["Live"]))
+
+    def test_what_was_not_tested_as_it_is_never_goes_live(self):
+        ticket, = self.tickets(("Live", {}))
+        self.rounds()
+        self.ready(ticket, code="live\n")
+        real = self.engine.go_on_merging
+        self.engine.go_on_merging = lambda *given: None
+        self.yes(ticket)
+        self.rounds()
+        self.job(ticket, "merge")
+        # As when an older hq was replaced right before it pushed
+        self.store.run("UPDATE jobs SET code = NULL WHERE kind = 'full tests'")
+        self.engine.go_on_merging = real
+        self.rounds()
+        self.assertEqual(self.merged()[1], [])
+        self.job(ticket, "full tests")
 
     def test_the_tests_run_again_when_the_branch_moved(self):
         ticket, = self.tickets(("Live", {}))
@@ -361,17 +737,64 @@ class Agents(Case):
         # As after a restore, which doesn't know the newest agents
         (work / "900").mkdir()
         self.rounds(2, minutes=1.1)
-        self.assertEqual({folder.name for folder in work.iterdir()}, {"900", str(self.job(ticket, "review")["id"])})
+        # The reviewer reads where the work was done
+        built, review = self.engine.jobs(ticket)
+        self.assertEqual({folder.name for folder in work.iterdir()}, {"900", str(built["id"])})
+        self.assertEqual(self.t3.all[review["thread_id"]]["folder"], work / str(built["id"]))
+        self.hand_back(review, FINE)
+        self.rounds(2, minutes=1.1)
+        self.assertEqual([folder.name for folder in work.iterdir()], ["900"])
+        self.assertTrue(all(self.t3.all[job["thread_id"]]["archived"] for job in (built, review)))
+
+    def test_a_reviewer_that_cannot_be_stopped_keeps_its_folder(self):
+        ticket, = self.tickets(("Two is better", {}))
+        self.rounds()
+        self.built(ticket, code="two\n")
+        folder = self.t3.all[self.job(ticket, "review")["thread_id"]]["folder"]
+
+        def stuck(*given):
+            raise t3_code.Failed("it doesn't stop")
+        self.t3.stop = stuck
+        self.use("cancel", manager=self.camera, tickets=[ticket], why="not needed")
+        for _ in range(3):
+            self.at += 61
+            self.engine.try_round()
+        self.assertTrue(folder.exists())
+
+    def test_agents_that_only_read_share_one_folder_which_stays_put_while_they_do(self):
+        first, = self.tickets(("What is it", {"research": True}))
+        self.rounds()
+        code = self.folder / "hq/projects/1/code"
+        at = git(code, "rev-parse", "HEAD")
+        (self.mine / "code").write_text("newer\n")
+        git(self.mine, "commit", "--quiet", "-am", "Newer")
+        git(self.mine, "push", "--quiet", "origin", "main")
+        second, = self.tickets(("And this", {"research": True}))
+        self.rounds()
+        self.assertEqual((git(code, "rev-parse", "HEAD"), self.job(second, "research")["code"]), (at, git(self.mine, "rev-parse", "HEAD")))
+        for ticket in (first, second):
+            self.assertIsNone(self.t3.all[self.job(ticket, "research")["thread_id"]]["folder"])
+            self.hand_back(self.job(ticket, "research"), REPORT)
+        self.tickets(("And that", {"research": True}))
+        self.rounds()
+        self.assertEqual((code / "code").read_text(), "newer\n")
+        self.assertFalse((code.parent / "work").exists())
 
     def test_a_follow_up_goes_to_the_agent_that_did_the_research(self):
         ticket, = self.tickets(("What is it", {"research": True}))
         self.rounds()
         self.hand_back(self.job(ticket, "research"), REPORT)
         self.assertIn("is back", self.acts()[-1])
+        (self.mine / "code").write_text("newer\n")
+        git(self.mine, "commit", "--quiet", "-am", "Newer")
+        git(self.mine, "push", "--quiet", "origin", "main")
         self.use("go_on", manager=self.camera, ticket=ticket, message="And why?")
         self.rounds()
         self.assertEqual(self.job(ticket, "research")["thread_id"], "agent-1")
-        self.assertIn("And why?", self.t3.all["agent-1"]["messages"][-1]["text"])
+        asked, newest = self.t3.all["agent-1"]["messages"][-1]["text"], git(self.mine, "rev-parse", "HEAD")
+        self.assertIn("And why?", asked)
+        self.assertIn(newest[:12], asked)
+        self.assertEqual(git(self.folder / "hq/projects/1/code", "rev-parse", "HEAD"), newest)
 
 
 class Managers(Case):

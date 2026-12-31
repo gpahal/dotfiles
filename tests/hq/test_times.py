@@ -33,6 +33,10 @@ class Models(unittest.TestCase):
     def test_a_third_company_never_writes_or_nobody_could_review(self):
         self.assertIsNone(self.models.pick("fix", {"antigravity": 0, "claudeAgent": 0, "claudeBackup": 0}, {"Google", "Anthropic"}))
 
+    def test_with_two_reviewers_one_company_writes_it_all(self):
+        self.assertEqual(self.models.company(self.models.pick("fix", {}, {"Anthropic"}, reviewers=2)), "Anthropic")
+        self.assertIsNone(self.models.pick("fix", {"claudeAgent": 0, "claudeBackup": 0, "antigravity": 0}, {"Anthropic"}, reviewers=2))
+
     def test_the_claude_account_with_more_left_goes_first(self):
         self.assertEqual(self.models.pick("audit", {"antigravity": 0, "claudeAgent": 20, "claudeBackup": 90}), "Opus high on claudeBackup")
 

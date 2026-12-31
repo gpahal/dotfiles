@@ -1,0 +1,3 @@
+interface:
+  display_name: "Clean Tests"
+  short_description: "Make tests lean, meaningful and quick to run in part"

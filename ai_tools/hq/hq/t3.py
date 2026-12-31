@@ -179,9 +179,9 @@ class T3:
     # Threads
 
     def launch(self, project, title, message, model, folder, schema, request):
-        """Starts a thread, or finds the one the same request started before."""
+        """Starts a thread, or finds the one the same request started before. Without a folder it works in the project's own checkout."""
         return self.call("t3_thread_launch", projectId=project, title=title, message=message, modelSelection=model,
-                         runtimeMode="auto", workspaceStrategy={"type": "existing_worktree", "worktreePath": str(folder)},
+                         runtimeMode="auto", workspaceStrategy={"type": "existing_worktree", "worktreePath": str(folder)} if folder else {"type": "root"},
                          outputSchema=schema, clientRequestId=request)["threadId"]
 
     def launched(self, project, request):

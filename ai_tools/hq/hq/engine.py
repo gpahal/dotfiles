@@ -6,6 +6,7 @@ killed at any moment. What a ticket does next is worked out from its jobs, in st
 
 import concurrent.futures
 import datetime
+import functools
 import json
 import logging
 import pathlib
@@ -17,6 +18,7 @@ import time
 
 import handover
 import prompts
+import pulls
 import repo as repos
 import steps
 import t3 as t3_code
@@ -44,6 +46,9 @@ NOT_ANSWERED = "Not answered yet. Carry on without it."
 NOBODY = "Nobody can answer here. Decide it yourself and say so, or stop and hand back why."
 MESSAGE = re.compile(r"\[hq (\d+),")
 GO_LIVE = "Ready to go live"
+# How long a host may take to start a new commit's checks, and what is long for them to run
+CHECKS_BEGIN = 2 * MINUTE
+LONG_CHECKS = 2 * 3600
 
 
 def once_a_day(now):
@@ -61,9 +66,21 @@ class Engine:
         # What the last round saw. All of it is looked up again after a restart
         self.alive, self.questions, self.waiting, self.shown, self.sent = {}, {}, {}, {}, {}
         self._repos, self._t3_projects, self._asked, self._unsent, self._alerted = {}, {}, set(), [], set()
+        # When each pull request was last looked at closely
+        self._looked = {}
+        # Merges whose pull request, one that was there before, got the branch's newest
+        self._brought_up = set()
+        # Merges whose pull request only waits for the owner, with what the host said of it then
+        self._ready = {}
+        # All that were ready when the host last knew, and when one last stopped being so. From then on everything is news again
+        self._told, self._turned = set(), {}
+        # Agents whose thread was put away, so one the owner takes out again stays
+        self._archived = set()
         # Threads of deleted managers, archived once their last turn ends
         self.leaving = set()
         self._minute = self._failing_since = 0
+        # Agents that only read and are being started, whose folder has to stay put already
+        self._moving, self._opening = threading.Lock(), set()
         self._stop = threading.Event()
         self.wake = threading.Event()
 
@@ -155,6 +172,52 @@ class Engine:
 
     def jobs(self, ticket):
         return self.store.all("SELECT * FROM jobs WHERE ticket_id = ? ORDER BY id", ticket)
+
+    # Where a ticket ends
+
+    @staticmethod
+    def requests(ticket, settings):
+        """Whether the ticket goes through a pull request."""
+        return ticket["stop"] in ("pull request", "merged pull request") or not ticket["stop"] and settings["merge"] == "pull request"
+
+    @staticmethod
+    def adds_to(ticket, settings):
+        """Whether its work goes onto the branch it began from. Where merging deploys, only one tested commit may go live."""
+        return bool(ticket["start"]) and not settings["deploys"]
+
+    def request_branch(self, ticket, settings):
+        return ticket["start"] if self.adds_to(ticket, settings) else f"hq/{ticket['id']}"
+
+    def unwatch(self, project, ticket):
+        """Leaves a pull request to the owner, for a manager that is turned off."""
+        self.store.change("tickets", ticket["id"], state="stopped")
+        why = "its manager was turned off, so hq stopped looking after its pull request"
+        for job in self.jobs(ticket["id"]):
+            if job["ended_at"]:
+                continue
+            if job["kind"] == "merge":
+                self.end_merge(project, job, {"problem": why})
+            elif job["thread_id"]:
+                # One without a thread never starts now, and launch() removes it
+                self.end(project, job, why)
+        for other in self.open_tickets("project_id", project["id"]):
+            if ticket["id"] in other["waits_for"]:
+                self.act(f"#{other['id']} {other['title']} waits for #{ticket['id']}, whose manager was turned off before it merged. Change or cancel it",
+                         {"id": other["manager_id"], "project_id": project["id"]}, other["task_id"], other["id"])
+
+    def ready(self, ticket):
+        """Whether its pull request only waits for the owner, as of the last look. After a restart, not before the next one."""
+        jobs = self.jobs(ticket["id"])
+        return ticket["stop"] != "merged pull request" and bool(jobs) and not jobs[-1]["ended_at"] and jobs[-1]["id"] in self._ready
+
+    def wrote(self, project, ticket, jobs):
+        """The companies whose code is in the ticket, so far as anybody can tell."""
+        found = self.models.companies(jobs)
+        if ticket["start_code"]:
+            repo = self.repo(project)
+            found |= self.models.named(repo.git("log", "--format=%an %(trailers:key=Co-Authored-By,valueonly)",
+                                                f"refs/remotes/origin/{self.branch(project)}..{ticket['start_code']}"))
+        return found
 
     def notes(self, ticket):
         return self.store.all("SELECT * FROM events WHERE ticket_id = ? AND kind = 'note' ORDER BY id", ticket)
@@ -385,23 +448,39 @@ class Engine:
         # A follow-up question goes to the agent that did the research
         same = work[-1]["model"] if step.kind == "research" and work and steps.result(work[-1]) else None
         avoid = list(step.avoid)
+        wrote, needed = self.wrote(project, ticket, jobs), ticket["reviewers"]
+        if step.kind == "review":
+            # Two reviewers of one company would see the same, so each counts as a company that is taken
+            begun = max((job["id"] for job in work), default=0)
+            said = max((note["at"] for note in self.notes(ticket["id"])), default=0) if ticket["stop"] == "report" else 0
+            wrote |= {self.models.company(job["model"]) for job in jobs if job["kind"] == "review" and job["id"] > begun
+                      and job["started_at"] >= said and steps.result(job)}
+        branch, picked = self.branch(project), []
         for _ in range(step.count):
-            if running >= AGENTS:
+            if running + len(picked) >= AGENTS:
                 self.waiting[ticket["id"]] = "waits for a free agent"
+                break
+            model = same or self.models.pick(step.kind, self.t3.limits(), wrote, avoid, reviewers=needed)
+            # The model that just failed is better than none, once waiting for another can't help
+            if model is None and avoid and (step.kind != "review" or not self.models.pick(step.kind, {}, wrote, avoid)):
+                model = self.models.pick(step.kind, self.t3.limits(), wrote, reviewers=needed)
+            if model is None and not self.models.pick(step.kind, {}, wrote, reviewers=needed):
+                # Before any of them starts, or one would work on a stopped ticket
+                self.take(project, ticket, steps.Step("stop", why=f"{', '.join(sorted(filter(None, wrote)))} already wrote or reviewed it, so too few other "
+                                                      "companies are left. Ask the owner, or replace it with a ticket that needs one reviewer"))
                 return
-            model = same or self.models.pick(step.kind, self.t3.limits(), self.models.companies(jobs), avoid)
-            # A second look by the same model is better than none, once waiting for another can't help
-            if model is None and avoid and (step.kind != "review" or not self.models.pick(step.kind, {}, self.models.companies(jobs), avoid)):
-                model = self.models.pick(step.kind, self.t3.limits(), self.models.companies(jobs))
             if model is None:
                 self.waiting[ticket["id"]] = "waits for a free model"
-                return
-            branch = self.branch(project)
-            code = step.code or (work[-1]["code"] if work and work[-1]["code"] else self.repo(project).tip(branch))
+                break
+            picked.append(model)
+            if step.kind == "review":
+                wrote.add(self.models.company(model))
+        for model in picked:
+            # Research has nothing to go on from, and a follow-up is about the code as it is now
+            begun = work[-1]["code"] if work and step.kind != "research" else None
+            code = step.code or begun or ticket["start_code"] or self.repo(project).tip(branch)
             self.store.add("jobs", project_id=project["id"], ticket_id=ticket["id"], kind=step.kind, model=model, code=code,
                            started_at=self.store.now())
-            avoid.append(model)
-            running += 1
 
     def done(self, project, ticket):
         manager = {"id": ticket["manager_id"], "project_id": project["id"]}
@@ -411,6 +490,18 @@ class Engine:
             if ticket["reviewers"] == 0:
                 self.act(f"Research #{ticket['id']} {ticket['title']} is back. read_ticket has the report", manager,
                          ticket["task_id"], ticket["id"])
+                return
+            if ticket["stop"] == "report":
+                self.act(f"The review in #{ticket['id']} {ticket['title']} is back. read_ticket has what it found", manager,
+                         ticket["task_id"], ticket["id"])
+                return
+            if ticket["stop"] == "reviewed":
+                self.act(f"#{ticket['id']} {ticket['title']} is built and reviewed, and nothing is published, as asked. In the owner's checkout, "
+                         f"`git fetch {self.repo(project).code} {self.reviewed(ticket['id'])}` gets it as FETCH_HEAD. go_further has it merged", manager,
+                         ticket["task_id"], ticket["id"])
+                return
+            if self.store.get("tasks", ticket["task_id"])["state"] != "open":
+                # The owner merged it after they were told that it is ready
                 return
             left = self.store.one("SELECT count(*) AS n FROM tickets WHERE task_id = ? AND state IN ('open', 'stopped')",
                                   ticket["task_id"])["n"]
@@ -443,7 +534,8 @@ class Engine:
                 # The question may have got there. drop() then stops that agent
                 thread = earlier["thread_id"]
             elif earlier and self.t3.thread(earlier["thread_id"], limit=1) and self.still_may_act(ticket):
-                self.t3.send(earlier["thread_id"], prompts.follow_up(self.notes(ticket["id"])[-1]["text"]), self.request(job),
+                self.open_folder(project, job, ticket)
+                self.t3.send(earlier["thread_id"], prompts.follow_up(self.notes(ticket["id"])[-1]["text"], job), self.request(job),
                              prompts.FORMS["research"])
                 thread = earlier["thread_id"]
             if thread is None:
@@ -460,8 +552,9 @@ class Engine:
                     repo.close_worktree(job["id"])
                     self.store.run("DELETE FROM jobs WHERE id = ?", job["id"])
                     return
+                folder = self.folder(project, job)
                 thread = self.t3.launch(home, name[:100], self.prompt(project, job, ticket),
-                                        self.models.selection(job["model"]), repo.worktree(job["id"]),
+                                        self.models.selection(job["model"]), None if folder == repo.code else folder,
                                         prompts.FORMS[job["kind"]], self.request(job))
             self.store.change("jobs", job["id"], thread_id=thread)
         except (t3_code.Failed, repos.Failed) as error:
@@ -470,6 +563,8 @@ class Engine:
                              self.manager_of(ticket)["id"] if ticket else None, ticket and ticket["task_id"], ticket and ticket["id"])
             self.store.change("jobs", job["id"], ended_at=self.store.now())
             return
+        finally:
+            self._opening.discard(job["id"])
         try:
             self.t3.organize(thread, "snooze")
         except t3_code.Failed as error:
@@ -494,12 +589,25 @@ class Engine:
     def squash(self, project, job, ticket):
         """The commit to publish. Without what was rolled back since the review, which the reviewer took for merged code."""
         repo, branch = self.repo(project), self.branch(project)
-        jobs = self.jobs(ticket["id"])
-        work = max(other["id"] for other in jobs if other["kind"] in steps.WORK)
-        bases = [repo.kept(other["id"]) for other in jobs if other["kind"] == "review" and other["id"] > work]
-        if not all(repo.contains(branch, base) for base in bases if base):
+        settings, onto = self.settings(project), None
+        if self.requests(ticket, settings) and self.adds_to(ticket, settings):
+            # Nothing that is there is overwritten
+            onto = repo.there(ticket["start"]) or ticket["start_code"]
+        self.not_rolled_back(project, ticket, onto)
+        return repo.squash(job["id"], self.reviewed(ticket["id"]), branch, self.message(ticket), onto)
+
+    def not_rolled_back(self, project, ticket, onto=None):
+        """Refuses what was taken out of the branch since: what the reviewers took for merged, or squash() merged into onto."""
+        repo, branch = self.repo(project), self.branch(project)
+        # The newest reviews. A fix that only answered comments has none of its own, since they still count
+        reviewed = [job for job in self.jobs(ticket["id"]) if job["kind"] == "review" and steps.result(job)][-ticket["reviewers"]:]
+        taken = [repo.kept(job["id"]) for job in reviewed]
+        if not all(taken):
+            raise repos.Refused("nothing says any more which code its review took for merged, so it needs a new one")
+        if onto:
+            taken += repo.brought_in(onto, ticket["start_code"])
+        if not all(repo.contains(branch, commit) for commit in taken):
             raise repos.Refused(f"{branch} was rolled back after the review, and this ticket's code still has what was taken out")
-        return repo.squash(job["id"], self.reviewed(ticket["id"]), branch, self.message(ticket))
 
     def reviewed(self, ticket):
         """The commit that was reviewed last."""
@@ -510,13 +618,37 @@ class Engine:
         before = [other for other in self.jobs(ticket["id"]) if other["id"] < job["id"]]
         if job["kind"] != "fix":
             return False
-        step = steps.next_step({"reviewers": ticket["reviewers"]}, before, self.notes(ticket["id"]))
+        step = steps.next_step(ticket, before, self.notes(ticket["id"]))
         return step.why == "conflict"
+
+    def folder(self, project, job):
+        """Where the job's agent works. One that only reads never gets a worktree: a reviewer reads where the work was done,
+        while that is still there, and all others share hq's own checkout."""
+        repo = self.repo(project)
+        if job["kind"] not in steps.READING:
+            return repo.worktree(job["id"])
+        if job["kind"] == "review":
+            work = next((other for other in reversed(self.jobs(job["ticket_id"])) if other["id"] < job["id"] and other["kind"] in steps.WORK), None)
+            if work and work["code"] == job["code"] and repo.worktree(work["id"]).exists():
+                return repo.worktree(work["id"])
+        return repo.code
 
     def open_folder(self, project, job, ticket):
         conflict = self.branch(project) if ticket and self.conflicting(ticket, job) else None
         repo = self.repo(project)
-        repo.open_worktree(job["id"], job["code"], conflict)
+        if job["kind"] in steps.READING:
+            folder = self.folder(project, job)
+            with self._moving:
+                # Before the jobs are read, since one that has begun meanwhile has its thread there
+                opening = set(self._opening)
+                # It moves only while nobody else reads in it. The agent is told to look which commit it is at
+                if not any(self.folder(project, other) == folder for other in self.store.all(
+                        "SELECT * FROM jobs WHERE project_id = ? AND ended_at IS NULL AND id != ?", project["id"], job["id"])
+                        if other["kind"] in steps.READING and (other["thread_id"] or other["id"] in opening)):
+                    repo.show(folder, job["code"])
+                self._opening.add(job["id"])
+        else:
+            repo.open_worktree(job["id"], job["code"], conflict)
         if job["kind"] == "review":
             # What the reviewer takes as already there. squash() needs it later
             repo.keep(job["id"], repo.git("merge-base", job["code"], f"refs/remotes/origin/{self.branch(project)}"))
@@ -531,10 +663,10 @@ class Engine:
             last, repo = self.last_check(project, "audit", before=job["id"]), self.repo(project)
             # After another branch was agreed on, the last one says nothing about this one
             if last and repo.contains(self.branch(project), last["code"]):
-                return prompts.audit(tickets, last["code"])
+                return prompts.audit(tickets, last["code"], job)
             # Pull requests can merge in another order than they were opened in
             before = [f"{ticket['code']}^" for ticket in tickets] or ["HEAD"]
-            return prompts.audit(tickets, repo.git("merge-base", "--octopus", *before))
+            return prompts.audit(tickets, repo.git("merge-base", "--octopus", *before), job)
         manager = self.manager_of(ticket)
         rules = [rule["text"] for rule in self.rules(manager)]
         notes = [note["text"] for note in self.notes(ticket["id"])]
@@ -548,10 +680,10 @@ class Engine:
             files = repo.git("diff", "--name-only", "--diff-filter=U", folder=repo.worktree(job["id"])).splitlines()
             return prompts.fix(ticket, rules, notes, jobs, why, branch, files)
         if job["kind"] == "review":
-            return prompts.review(ticket, rules, notes, jobs, repo.kept(job["id"]))
+            return prompts.review(ticket, rules, notes, [] if ticket["stop"] == "report" else jobs, repo.kept(job["id"]), job)
         if job["kind"] == "full tests":
             return prompts.full_tests([ticket | {"code": job["code"]}])
-        return prompts.research(ticket, rules, notes)
+        return prompts.research(ticket, rules, notes, job)
 
     def follow(self, project, job, thread):
         """Finishes the job once its agent has ended."""
@@ -569,7 +701,7 @@ class Engine:
         self.finish(project, job, output, f"{job['model']} ended without handing anything back")
 
     def finish(self, project, job, output, why=""):
-        """Saves what the agent left and handed back. hq's own folder is cleared later, by tidy()."""
+        """Saves what the agent left and handed back. Its folder and thread are cleared later, by tidy()."""
         repo = self.repo(project)
         form = prompts.FORMS[job["kind"]]["required"]
         if not isinstance(output, dict) or any(field not in output for field in form):
@@ -586,7 +718,7 @@ class Engine:
                 code, files = repo.bring_in(job["id"], self.branch(project))
                 output = output | {"conflicts": files}
         if output and output.get("pictures"):
-            output = output | {"pictures": self.keep_pictures(repo.worktree(job["id"]), ticket, output["pictures"])}
+            output = output | {"pictures": self.keep_pictures(self.folder(project, job), job, output["pictures"])}
         with self.store.write():
             self.store.change("jobs", job["id"], code=code, due_at=None, ended_at=self.store.now(),
                               result=json.dumps(output) if output else None)
@@ -596,15 +728,17 @@ class Engine:
             if output and not ticket:
                 self.pass_on(project, job, output)
 
-    def keep_pictures(self, folder, ticket, names):
+    def keep_pictures(self, folder, job, names):
         kept = []
-        target = self.data / "files" / str(ticket["id"])
+        target = self.data / "files" / str(job["ticket_id"])
         for name in names[:10]:
-            source = folder / prompts.PICTURES / pathlib.PurePath(str(name)).name
+            source = folder / prompts.pictures(job) / pathlib.PurePath(str(name)).name
             if source.is_file() and not source.is_symlink():
                 target.mkdir(mode=0o700, parents=True, exist_ok=True)
-                shutil.copyfile(source, target / source.name)
-                kept.append(str(target / source.name))
+                # Two reviewers can both call one before.png
+                saved = target / f"{job['id']}-{source.name}"
+                shutil.copyfile(source, saved)
+                kept.append(str(saved))
         return kept
 
     def end(self, project, job, why):
@@ -622,7 +756,7 @@ class Engine:
             for ticket in tickets:
                 self.store.change("tickets", ticket["id"], state="cancelled")
                 merges = [job for job in self.jobs(ticket["id"]) if job["kind"] == "merge"]
-                if merges and merges[-1]["ended_at"] and self.settings(project)["merge"] == "pull request":
+                if merges and merges[-1]["ended_at"] and self.requests(ticket, self.settings(project)):
                     # A stopped ticket's pull request is still there. drop() closes it
                     self.store.add("jobs", project_id=project["id"], ticket_id=ticket["id"], kind="merge", code=merges[-1]["code"],
                                    started_at=self.store.now())
@@ -644,15 +778,17 @@ class Engine:
             return
         repo, ticket = self.repo(project), self.store.get("tickets", job["ticket_id"])
         settings = self.settings(project)
-        if settings["merge"] == "pull request":
-            name = f"hq/{ticket['id']}"
+        if self.requests(ticket, settings):
+            name = self.request_branch(ticket, settings)
             opened = self.gh(repo, "pr", "view", name, "--json", "state,mergeCommit")
             found = json.loads(opened) if opened else {"state": None}
             state, merged = found["state"], found["state"] == "MERGED"
             code = (found["mergeCommit"] or {}).get("oid") or job["code"] if merged else None
-            if state == "OPEN":
+            # One that was there before the ticket stays the owner's
+            theirs = name == ticket["start"]
+            if state == "OPEN" and not theirs:
                 self.gh(repo, "pr", "close", name)
-            if not merged and not repo.drop_ticket_branch(name, [other["code"] for other in self.jobs(ticket["id"]) if other["kind"] == "merge"]):
+            if not merged and not theirs and not repo.drop_ticket_branch(name, [other["code"] for other in self.jobs(ticket["id"]) if other["kind"] == "merge"]):
                 self.tell_someone(project, self.manager_of(ticket)["id"], job["started_at"], f"The host didn't let hq delete the branch {name} of a "
                                   "cancelled ticket. Tell the owner to delete it", ticket["id"])
         else:
@@ -719,18 +855,22 @@ class Engine:
         return False
 
     def message(self, ticket):
-        built = next((steps.result(job) for job in reversed(self.jobs(ticket["id"]))
-                      if job["kind"] in ("build", "fix") and steps.result(job)), None)
-        return f"{ticket['title']}\n\n{built['summary'] if built else ''}\n\nhq ticket #{ticket['id']}"
+        # Not the summary, which can hold what only the owner should read
+        told = [steps.result(job) or {} for job in reversed(self.jobs(ticket["id"])) if job["kind"] in ("build", "fix")]
+        about = next((found["message"].strip() for found in told if found.get("message", "").strip() and found["result"] == "done"), None)
+        return "\n\n".join(filter(None, (ticket["title"], about, f"hq ticket #{ticket['id']}")))
 
     def merge_next(self, project, merges):
         settings = self.settings(project)
         if not merges or not settings:
             return
-        requests = settings["merge"] == "pull request"
-        if not requests and self.store.one("SELECT 1 FROM jobs WHERE project_id = ? AND kind = 'merge' AND ended_at IS NULL", project["id"]):
-            return
+        # One direct merge at a time
+        pushing = any(not self.requests(self.store.get("tickets", job["ticket_id"]), settings) for job in self.store.all(
+            "SELECT * FROM jobs WHERE project_id = ? AND kind = 'merge' AND ended_at IS NULL", project["id"]))
         for ticket, step in merges:
+            requests = self.requests(ticket, settings)
+            if pushing and not requests:
+                continue
             if not self.may_act(ticket["manager_id"]):
                 continue
             if project["repair"] not in (None, ticket["id"]):
@@ -743,8 +883,7 @@ class Engine:
             job = self.store.add("jobs", project_id=project["id"], ticket_id=ticket["id"], kind="merge", code=code,
                                  started_at=self.store.now())
             self.go_on_merging(project, self.store.get("jobs", job))
-            if not requests:
-                return
+            pushing = pushing or not requests
 
     def tested(self, project, ticket, code, settings):
         """Where merging deploys: the commit to push, once all tests passed on exactly it and the owner said yes."""
@@ -752,7 +891,7 @@ class Engine:
         jobs = self.jobs(ticket["id"])
         reviewed = max(job["id"] for job in jobs if job["kind"] == "review")
         tests = [job for job in jobs if job["kind"] == "full tests" and job["id"] > reviewed]
-        passed = [job for job in tests if steps.result(job)]
+        passed = [job for job in tests if steps.result(job) and job["code"]]
         if passed and repo.git("rev-parse", f"{passed[-1]['code']}^") == repo.tip(branch):
             if self.said_yes(ticket):
                 return passed[-1]["code"]
@@ -796,14 +935,14 @@ class Engine:
         ticket = self.store.get("tickets", job["ticket_id"])
         branch = settings["branch"]
         try:
-            if settings["merge"] == "pull request":
+            if self.requests(ticket, settings):
                 self.go_on_with_request(project, job, ticket, settings)
                 return
             repo.fetch()
             if repo.contains(branch, job["code"]):
                 self.end_merge(project, job, {"merged": job["code"]})
             elif settings["deploys"]:
-                self.end_merge(project, job, {"merged": job["code"]} if self.may_push(project, ticket) and repo.push(job["code"], branch)
+                self.end_merge(project, job, {"merged": job["code"]} if self.was_tested(job) and self.may_push(project, ticket) and repo.push(job["code"], branch)
                                else {"moved": True})
             else:
                 made, files = self.squash(project, job, ticket)
@@ -819,18 +958,25 @@ class Engine:
         except repos.Refused as error:
             self.end_merge(project, job, {"problem": f"it couldn't be merged: {error}"})
 
+    def was_tested(self, job):
+        """Whether the full tests still stand for what this merge would put live."""
+        return any(other["kind"] == "full tests" and other["code"] == job["code"] and steps.result(other) for other in self.jobs(job["ticket_id"]))
+
     def may_push(self, project, ticket):
         """Asked last, since what comes before a push can take minutes."""
         return project["repair"] in (None, ticket["id"]) and self.still_may_act(ticket)
 
     def go_on_with_request(self, project, job, ticket, settings):
-        """Opens the ticket's pull request, and waits until the host says it is merged or closed."""
-        repo, name = self.repo(project), f"hq/{ticket['id']}"
+        """Opens the ticket's pull request, gets it ready, and waits until the host says it is merged or closed."""
+        repo, name = self.repo(project), self.request_branch(ticket, settings)
         manager = self.manager_of(ticket)
-        opened = self.gh(repo, "pr", "view", name, "--json", "url,state,mergeable,reviewDecision,headRefOid,mergeCommit,commits")
+        was_ready = self._ready.pop(job["id"], None)
+        opened = self.gh(repo, "pr", "view", name, "--json", "number,url,state,mergeable,mergeStateStatus,isDraft,"
+                         "reviewDecision,headRefOid,baseRefName,mergeCommit,commits,statusCheckRollup,autoMergeRequest")
         found = json.loads(opened) if opened else {"state": "none", "headRefOid": None}
         state, head = found["state"], found["headRefOid"]
-        ours = [other["code"] for other in self.jobs(ticket["id"]) if other["kind"] == "merge"]
+        says = [found.get(field) for field in ("mergeable", "mergeStateStatus", "isDraft", "reviewDecision", "statusCheckRollup")]
+        ours = [other["code"] for other in self.jobs(ticket["id"]) if other["kind"] == "merge"] + [ticket["start_code"]]
         if opened:
             self.act_once(f"The pull request of #{ticket['id']} {ticket['title']} is there: {found['url']}. Give the owner the link", manager, 0, ticket["id"])
         if state == "MERGED" and job["code"] not in [commit["oid"] for commit in found["commits"]]:
@@ -841,20 +987,103 @@ class Engine:
         elif state == "OPEN" and head not in ours:
             self.act_once(f"Someone else pushed to the pull request of #{ticket['id']} {ticket['title']}, so hq leaves it to them: {found['url']}. "
                           "The ticket is done once it is merged. Tell the owner", manager, job["started_at"], ticket["id"])
-        elif head != job["code"]:
+        elif state == "OPEN" and found["baseRefName"] != settings["branch"]:
+            self.end_merge(project, job, {"problem": f"the pull request goes to {found['baseRefName']}, not to {settings['branch']}: {found['url']}"})
+        elif state == "CLOSED" and (head == job["code"] or self.adds_to(ticket, settings)):
+            self.end_merge(project, job, {"problem": f"the pull request was closed without merging: {found['url']}"})
+        elif settings["deploys"] and not self.was_tested(job):
+            # Also when it is there already, as an older hq left it
+            self.end_merge(project, job, {"moved": True})
+        elif head != job["code"] or self.adds_to(ticket, settings) and job["id"] not in self._brought_up:
             # This job's code isn't there yet. An older request of this ticket may be, open or closed
             if self.may_push(project, ticket):
                 self.open_request(project, job, ticket, settings, name, found, ours)
-        elif state == "CLOSED":
-            self.end_merge(project, job, {"problem": f"the pull request was closed without merging: {found['url']}"})
         elif found["mergeable"] == "CONFLICTING":
             self.end_merge(project, job, {"conflicts": ["see git status"], "waited": True})
-        elif found["reviewDecision"] == "CHANGES_REQUESTED":
-            self.end_merge(project, job, {"problem": f"changes were requested on the pull request: {found['url']}"})
-        elif settings["deploys"]:
-            repo.fetch()
-            if repo.git("rev-parse", f"{job['code']}^") != repo.tip(settings["branch"]):
+        elif settings["deploys"] and self.went_on(repo, job["code"], settings["branch"]):
+            self.end_merge(project, job, {"moved": True, "waited": True})
+        elif was_ready == says and self.store.now() - self._looked.get(job["id"], 0) < MINUTE:
+            self._ready[job["id"]] = says
+        elif was_ready or job["id"] in self._told and found["mergeable"] != "UNKNOWN" or self.store.now() - self._looked.get(job["id"], 0) >= MINUTE:
+            self._looked[job["id"]] = self.store.now()
+            if self.look_after(project, job, ticket, settings, name, found):
+                self._ready[job["id"]] = says
+                self._told.add(job["id"])
+            elif job["id"] in self._told and found["mergeable"] != "UNKNOWN":
+                # The host works that out again each time the branch moves, which is no news
+                self._told.discard(job["id"])
+                self._turned[job["id"]] = self.store.now()
+
+    @staticmethod
+    def went_on(repo, code, branch):
+        repo.fetch()
+        return repo.git("rev-parse", f"{code}^") != repo.tip(branch)
+
+    def look_after(self, project, job, ticket, settings, name, found):
+        """Sends what fails or was said back to an agent. Then the pull request is ready, which returns True, and merges
+        if the owner said so."""
+        repo, manager, now = self.repo(project), self.manager_of(ticket), self.store.now()
+        since = max(job["started_at"], self._turned.get(job["id"], 0))
+        repo.fetch()
+        if not self.adds_to(ticket, settings):
+            if not repo.contains(settings["branch"], repo.git("rev-parse", f"{job['code']}^")):
+                # The branch was rolled back, so merging this would bring back what was taken out
                 self.end_merge(project, job, {"moved": True, "waited": True})
+                return
+        else:
+            self.not_rolled_back(project, ticket, job["code"])
+        written = self.gh(repo, "api", "graphql", "-f", f"query={pulls.QUERY}", "-F", "owner={owner}", "-F", "repo={repo}", "-F", f"number={found['number']}")
+        if not self.answer_comments(project, ticket, name, written):
+            # It mustn't pass for ready, or merge
+            self.end_merge(project, job, {"problem": f"the comments on its pull request got no answer: {found['url']}. Send it on, and an agent writes one"})
+            return
+        about = f"#{ticket['id']} {ticket['title']}: {found['url']}"
+        running, failed, unclear = pulls.checks(found.get("statusCheckRollup"))
+        pushed = max(job["started_at"], int(repo.git("log", "-1", "--format=%ct", job["code"])))
+        # The first check can pass before the host lists the others
+        if running or now - pushed < CHECKS_BEGIN:
+            if now - pushed >= LONG_CHECKS:
+                self.act_once(f"The checks of a pull request still run after 2 hours, {about}. See what holds them up", manager, since, ticket["id"])
+            return
+        seen = [number for other in self.jobs(ticket["id"]) if other["kind"] == "merge" for number in (steps.result(other) or {}).get("seen", [])]
+        asks, strangers = pulls.said(written, seen)
+        if failed or asks:
+            text = "\n\n".join((["Failed checks:\n" + "\n".join(f"- {check}" for check in failed)] if failed else []) + [text for _, text in asks])
+            self.end_merge(project, job, {"feedback": text, "checks": bool(failed), "seen": [number for numbers, _ in asks for number in numbers], "waited": True})
+            return
+        state = found.get("mergeStateStatus")
+        if found["reviewDecision"] == "CHANGES_REQUESTED" and not seen:
+            self.end_merge(project, job, {"problem": f"changes were requested on the pull request: {found['url']}"})
+        elif state == "BEHIND":
+            self.end_merge(project, job, {"moved": True, "waited": True})
+        elif found["mergeable"] != "MERGEABLE":
+            return  # the host is still working it out
+        elif pulls.too_many(written):
+            self.act_once(f"The pull request of #{ticket['id']} has more comments than hq reads: {found['url']}. Tell the owner to look through them, and "
+                          "to merge it by hand", manager, since, ticket["id"])
+        elif unclear:
+            # Says nothing about the work, so no agent can fix it
+            self.act_once(f"Checks of a pull request neither passed nor failed, {about}: {', '.join(unclear)}. They have to pass before it is ready. "
+                          "Tell the owner", manager, since, ticket["id"])
+        elif found["reviewDecision"] == "CHANGES_REQUESTED" or found.get("isDraft"):
+            why = "is a draft" if found.get("isDraft") else "waits for the reviewer who asked for changes, which are answered"
+            self.act_once(f"The pull request of #{ticket['id']} {why}: {found['url']}. Tell the owner", manager, since, ticket["id"])
+        elif ticket["stop"] == "merged pull request":
+            if state == "BLOCKED":
+                self.act_once(f"The pull request of #{ticket['id']} can't merge yet: {found['url']}. The host still wants something, such as an approval. "
+                              "hq merges it once that is there. Tell the owner", manager, since, ticket["id"])
+            elif self.may_push(project, ticket):
+                try:
+                    # Only this commit, and only as far as the branch's protection allows
+                    self.gh(repo, "pr", "merge", name, "--squash", "--match-head-commit", job["code"])
+                except t3_code.Unreachable as error:
+                    self.act_once(f"The host didn't merge the pull request of {about}. {error}", manager, since, ticket["id"])
+        else:
+            left = " The host still wants something before it merges, such as an approval." if state == "BLOCKED" else ""
+            left += f" {strangers} comments by people outside the project were left alone." if strangers else ""
+            self.act_once(f"The pull request of #{ticket['id']} is ready: {found['url']}. No check fails and every comment is answered.{left} "
+                          "Tell the owner. If all else of the task is done, finish it", manager, since, ticket["id"])
+            return True
 
     def open_request(self, project, job, ticket, settings, name, found, ours):
         repo, made = self.repo(project), job["code"]
@@ -866,15 +1095,47 @@ class Engine:
                 return
             self.store.change("jobs", job["id"], code=made)
         there = repo.there(name)
+        # Only the comments needed an answer, so the reviews and checks there still count
+        kept = not settings["deploys"] or self.was_tested(job | {"code": there})
+        same = found["state"] == "OPEN" and there in ours and kept and (there == made or not self.adds_to(ticket, settings) and
+                                                               not self.went_on(repo, there, settings["branch"]) and repo.git("rev-parse", f"{there}^{{tree}}") == repo.git("rev-parse", f"{made}^{{tree}}"))
+        if same:
+            made = there
+            self.store.change("jobs", job["id"], code=made)
         if not self.may_push(project, ticket):
             return
-        if there and there not in [*ours, made] or not repo.push_ticket_branch(made, name, there):
+        if found.get("autoMergeRequest"):
+            # hq says when it is ready
+            self.gh(repo, "pr", "merge", name, "--disable-auto")
+        # On a branch of the owner's, nothing may ever be overwritten
+        push = repo.push if self.adds_to(ticket, settings) else functools.partial(repo.push_ticket_branch, there=there)
+        if there and there not in [*ours, made] or not same and not push(made, name):
             self.end_merge(project, job, {"problem": f"someone else pushed to its branch {name}"})
             return
+        self._brought_up.add(job["id"])
         # The next round finds it, and gives the manager the link
         if found["state"] != "OPEN":
             title, _, body = self.message(ticket).partition("\n\n")
             self.gh(repo, "pr", "create", "--head", name, "--base", settings["branch"], "--title", title, "--body", body)
+
+    def answer_comments(self, project, ticket, name, written):
+        """Posts the answer to the comments that asked for something, once the work is there. Only what was written for
+        them. False when nobody wrote one."""
+        jobs = self.jobs(ticket["id"])
+        asked = steps.asked_last(jobs)
+        if not asked:
+            return True
+        answered = f"Answered the comments on the pull request (merge {asked['id']})"
+        if self.store.one("SELECT 1 FROM events WHERE kind = 'history' AND ticket_id = ? AND text = ?", ticket["id"], answered):
+            return True
+        # Killed right after it was posted, hq has no record of it
+        if not pulls.posted(written, asked["id"]):
+            reply = steps.reply(jobs, asked)
+            if not reply:
+                return False
+            self.gh(self.repo(project), "pr", "comment", name, "--body", f"{reply}\n\n{pulls.mark(asked['id'])}")
+        self.store.event("history", answered, project["id"], self.manager_of(ticket)["id"], ticket["task_id"], ticket["id"])
+        return True
 
     @staticmethod
     def gh(repo, *words):
@@ -1126,21 +1387,37 @@ class Engine:
     def tidy(self, project):
         """Clears the folders and threads of jobs that ended. A research agent stays until its task closes."""
         repo = self.repo(project)
+        if not repo.code.exists():
+            return
+        for thread in set(self.t3.threads(self.t3_project(project))) - self._archived:
+            jobs = self.store.all("SELECT * FROM jobs WHERE thread_id = ?", thread)
+            if jobs and all(job["ended_at"] and not self.kept(job) for job in jobs):
+                self.t3.organize(thread, "archive")
+                self._archived.add(thread)
         work = repo.folder / "work"
         if not work.is_dir():
             return
         for folder in work.iterdir():
             job = self.store.get("jobs", int(folder.name)) if folder.name.isdigit() else None
             # Without a job, it is newer than a restored backup: somebody's work, which only the owner may delete
-            if not job or not job["ended_at"] or self.kept(job):
+            if not job or not job["ended_at"] or self.read_soon(job):
                 continue
-            if job["thread_id"]:
-                self.t3.organize(job["thread_id"], "archive")
             repo.close_worktree(folder.name)
 
     def kept(self, job):
         return job["kind"] == "research" and self.store.one(
             "SELECT 1 FROM tickets JOIN tasks ON tasks.id = task_id WHERE tickets.id = ? AND tasks.state = 'open'", job["ticket_id"])
+
+    def read_soon(self, job):
+        """Whether reviewers still read, or will, in the folder where this was built."""
+        if job["kind"] not in ("build", "fix"):
+            return False
+        # Whatever became of the ticket, one that can't be stopped still needs it
+        if any(other["id"] > job["id"] and other["kind"] == "review" and not other["ended_at"] for other in self.jobs(job["ticket_id"])):
+            return True
+        if self.store.get("tickets", job["ticket_id"])["state"] != "open":
+            return False
+        return not any(other["id"] > job["id"] and other["kind"] != "review" for other in self.jobs(job["ticket_id"]))
 
     def forget_old(self, project):
         """Saved code goes 30 days after its task closed. Nothing happens to a closed task's jobs later."""
@@ -1150,6 +1427,7 @@ class Engine:
         old = {str(job["id"]) for job in self.store.all(
             "SELECT jobs.id FROM jobs JOIN tickets ON tickets.id = ticket_id JOIN tasks ON tasks.id = task_id WHERE project_id = ? "
             # The last thing said about a task is that it was finished or cancelled
-            "AND tasks.state != 'open' AND (SELECT max(at) FROM events WHERE task_id = tasks.id) < ?", project["id"], self.store.now() - SAVED_FOR)}
+            # One whose pull request waits for the owner is still open in a finished task
+            "AND tasks.state != 'open' AND tickets.state NOT IN ('open', 'stopped') AND (SELECT max(at) FROM events WHERE task_id = tasks.id) < ?", project["id"], self.store.now() - SAVED_FOR)}
         saved = repo.git("for-each-ref", "--format=%(refname:lstrip=2)", repos.SAVED).splitlines()
         repo.forget(old.intersection(saved))

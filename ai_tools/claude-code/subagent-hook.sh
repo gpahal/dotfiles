@@ -1,7 +1,9 @@
 #!/bin/bash
 set -uo pipefail
 
-# Claude Code's PreToolUse hook on Agent and its PostModelSwitch hook, which start a Fable lead's
+# Claude Code's PreToolUse hook on Agent and T3 Code's delegate_task, and its PostModelSwitch hook.
+# It refuses a worktree for an agent that only reads: a review or research delegate, or an Explore or
+# Plan agent. Each would take minutes and gigabytes, and stay behind. The hooks also start a Fable lead's
 # subagents on Opus, every other lead's on its own model, and all at the lead's effort, unless the
 # call names a model or effort. Without it, a subagent runs on the lead's model at medium effort.
 # Hook input carries no model, so PostModelSwitch records each switch against the Claude Code
@@ -101,6 +103,15 @@ lead_model() {
     done
 }
 
+refuse_worktree() {
+    jq -ce 'select(.tool_input.isolation == "worktree")
+        | select(if .tool_name == "Agent" then .tool_input.subagent_type | IN("Explore", "Plan")
+            else .tool_input.role | IN("review", "research") end)
+        | {hookSpecificOutput: {hookEventName: "PreToolUse", permissionDecision: "deny",
+            permissionDecisionReason: "An agent that only reads gets no worktree. Leave isolation out, so it works in this checkout, tell it to change nothing, and change nothing here yourself until it is done."}}' \
+        <<< "$input" 2> /dev/null
+}
+
 rewrite_agent() {
     local subagent_type="" model="" call_effort="" effort="" opus=false
     eval "$(jq -r '@sh "subagent_type=\(.tool_input.subagent_type // "" | tostring)
@@ -129,7 +140,8 @@ rewrite_agent() {
 case "$(jq -r '.hook_event_name // ""' <<< "$input" 2> /dev/null)" in
     PostModelSwitch) record_switch ;;
     PreToolUse)
-        [ "$(jq -r '.tool_name // ""' <<< "$input" 2> /dev/null)" != Agent ] || rewrite_agent
+        refuse_worktree ||
+            [ "$(jq -r '.tool_name // ""' <<< "$input" 2> /dev/null)" != Agent ] || rewrite_agent
         ;;
 esac
 exit 0

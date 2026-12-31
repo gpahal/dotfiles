@@ -12,9 +12,9 @@ TRUSTED = ("OWNER", "MEMBER", "COLLABORATOR")
 AUTHOR = "id body lastEditedAt viewerDidAuthor authorAssociation author { __typename login }"
 QUERY = """query($owner: String!, $repo: String!, $number: Int!) {
   repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
-    reviewThreads(last: 100) { nodes { isResolved path line comments(last: 10) { nodes { %(author)s } } } }
-    reviews(last: 50) { nodes { state %(author)s } }
-    comments(last: 50) { nodes { %(author)s } }
+    reviewThreads(last: 100) { totalCount nodes { isResolved path line comments(last: 100) { totalCount nodes { %(author)s } } } }
+    reviews(last: 100) { totalCount nodes { state %(author)s } }
+    comments(last: 100) { totalCount nodes { %(author)s } }
   } }
 }""" % {"author": AUTHOR}
 
@@ -44,14 +44,21 @@ def _shown(answer):
     return json.loads(answer)["data"]["repository"]["pullRequest"]
 
 
+def too_many(answer):
+    """Whether there is more than QUERY gets, so something that needs an answer could be missed."""
+    found = _shown(answer)
+    lists = [found["reviewThreads"], found["reviews"], found["comments"], *(thread["comments"] for thread in found["reviewThreads"]["nodes"])]
+    return any(some["totalCount"] > len(some["nodes"]) for some in lists)
+
+
 def posted(answer, job):
     return any(comment["viewerDidAuthor"] and mark(job) in comment["body"] for comment in _shown(answer)["comments"]["nodes"])
 
 
 def said(answer, seen):
-    """(what still needs an answer as [(id, text)], how many comments by strangers were left out).
+    """(what still needs an answer as [(ids, text)], how many comments by strangers were left out).
 
-    A thread counts by the last comment in it that isn't a stranger's, so a new reply brings it up again.
+    A new or changed comment brings its whole thread up again.
     """
     found, asks, strangers = _shown(answer), [], 0
 
@@ -77,8 +84,8 @@ def said(answer, seen):
         return kept
 
     def add(comments, place=""):
-        if comments and version(comments[-1]) not in seen and not ours(comments[-1]):
-            asks.append((version(comments[-1]), place + "\n".join(
+        if any(version(comment) not in seen and not ours(comment) for comment in comments):
+            asks.append(([version(comment) for comment in comments], place + "\n".join(
                 f"{(comment['author'] or {'login': 'someone'})['login']}: {comment['body'].strip()}" for comment in comments)))
 
     for thread in found["reviewThreads"]["nodes"]:

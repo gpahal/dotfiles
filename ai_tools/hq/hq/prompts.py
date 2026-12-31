@@ -67,7 +67,12 @@ As soon as you know what the work involves, write a line like `TIME LEFT: 12 min
 def _reader(job):
     return f"""
 You only read, and others read in this folder at the same time. Change, create or delete no file in it that Git doesn't ignore, and don't make a worktree or clone. Run what you need there. To try a change, break something on purpose or keep notes, use a folder of your own from `mktemp -d`, and delete it when you are done.
-Your code is commit {job['code'][:12]}. The folder can be at another one: check with `git rev-parse HEAD`. If it is, read yours with `git show {job['code'][:12]}:<file>` and `git grep <text> {job['code'][:12]}`."""
+{_code(job)}"""
+
+
+def _code(job):
+    return (f"Your code is commit {job['code'][:12]}. The folder can be at another one: check with `git rev-parse HEAD`. If it is, read yours with "
+            f"`git show {job['code'][:12]}:<file>` and `git grep <text> {job['code'][:12]}`.")
 
 
 BUILDER = """
@@ -146,8 +151,8 @@ def research(ticket, rules, notes, job):
             "with a guess. If several answers are possible, compare them and recommend one.")
 
 
-def follow_up(note):
-    return f"The manager asks:\n\n{note}\n\nThe folder may have newer code by now. Hand back a new report that stands on its own."
+def follow_up(note, job):
+    return f"The manager asks:\n\n{note}\n\n{_code(job)} That is the newest, and can differ from what you read before. Hand back a new report that stands on its own."
 
 
 def review(ticket, rules, notes, jobs, base, job):

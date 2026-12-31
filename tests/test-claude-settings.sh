@@ -110,11 +110,15 @@ load_script ai_tools/claude-code/install.sh
 stub claude 'echo "{\"loggedIn\": true}"'
 mkdir -p "$HOME/.local/bin"
 ln -sf "$REPO_DIR/git/bin/git-wt" "$HOME/.local/bin/git-wt"
-echo '{"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "other"}]}]}}' > "$settings"
+# Beside a hook of the user's, ours gets a group of its own, as theirs keeps its matcher
+jq -n --arg ours "$CLAUDE_CODE_SUBAGENT_HOOK_COMMAND" '{hooks: {Stop: [{hooks: [{type: "command", command: "other"}]}],
+    PreToolUse: [{matcher: "Agent", hooks: [{type: "command", command: $ours}, {type: "command", command: "mine"}]}]}}' > "$settings"
 json_merge "$settings" "$(claude_code_settings)" > /dev/null
 json_merge "$settings" "$(claude_code_settings)" > /dev/null
-assert_eq '{"PostModelSwitch":1,"PreToolUse":1,"SessionEnd":1,"SessionStart":1,"Stop":1,"UserPromptSubmit":1,"WorktreeCreate":1,"WorktreeRemove":1}' \
+assert_eq '{"PostModelSwitch":1,"PreToolUse":2,"SessionEnd":1,"SessionStart":1,"Stop":1,"UserPromptSubmit":1,"WorktreeCreate":1,"WorktreeRemove":1}' \
     "$(jq -cS '.hooks | map_values([.[].hooks[]] | length)' "$settings")" "hooks per event"
+assert_eq '["Agent",["mine"]] ["Agent|mcp__t3-code__delegate_task",["'"$CLAUDE_CODE_SUBAGENT_HOOK_COMMAND"'"]]' \
+    "$(jq -c '.hooks.PreToolUse[] | [.matcher, [.hooks[].command]]' "$settings" | paste -sd' ' -)" "the subagent hook's group"
 assert_eq '["other"]' "$(jq -c '[.hooks.Stop[].hooks[].command]' "$settings")" "Stop hooks"
 json_applied "$settings" "$(claude_code_settings)" || fail "settings not applied after json_merge"
 
@@ -133,7 +137,8 @@ failures="$TEST_FAILURES"
     assert_eq "null null null" \
         "$(jq -r '"\(.hooks.WorktreeCreate) \(.hooks.WorktreeRemove) \(.hooks.SessionEnd)"' "$settings")" \
         "worktree hooks with a hook copy that isn't executable"
-    assert_eq "null null" "$(jq -r '"\(.hooks.PreToolUse) \(.hooks.PostModelSwitch)"' "$settings")" \
+    assert_eq '["mine"] null' \
+        "$(jq -r '"\([.hooks.PreToolUse[].hooks[].command]) \(.hooks.PostModelSwitch)"' "$settings")" \
         "subagent hooks without an executable copy"
     assert_eq '["other"]' "$(jq -c '[.hooks.Stop[].hooks[].command]' "$settings")" "Stop hooks"
     [ "$TEST_FAILURES" -eq "$failures" ]

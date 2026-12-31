@@ -349,10 +349,12 @@ claude_code_settings() {
         # group gets the matcher, unless it is null.
         def add_hook($command; $timeout; $matcher):
             (. // []) as $groups
+            # One with a matcher gets a group of its own, since a group it shares has a matcher for the others too
+            | ($groups | map(if $matcher != null and any(.hooks[]?; .command == $command) and any(.hooks[]?; .command != $command)
+                then .hooks |= map(select(.command != $command)) else . end)) as $groups
             | if any($groups[].hooks[]?; .command == $command) then
-                $groups | map(if (.hooks | type) == "array" then
-                        # A group with other hooks keeps its matcher, which is theirs too
-                        (if $matcher != null and all(.hooks[]; .command == $command) and .hooks != [] then .matcher = $matcher else . end)
+                $groups | map(if any(.hooks[]?; .command == $command) then
+                        (if $matcher != null then .matcher = $matcher else . end)
                         | .hooks |= map(if .command == $command then .type = "command" | .timeout = $timeout else . end)
                     else . end)
               else $groups + [(if $matcher == null then {} else {"matcher": $matcher} end)

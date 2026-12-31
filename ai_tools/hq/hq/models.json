@@ -1,0 +1,25 @@
+{
+    "models": {
+        "Neon low": {"company": "Google", "on": ["antigravity"], "model": "gemini-4-neon", "options": {"thought_level": "low"}},
+        "Neon high": {"company": "Google", "on": ["antigravity"], "model": "gemini-4-neon", "options": {"thought_level": "high"}},
+        "Neon xhigh": {"company": "Google", "on": ["antigravity"], "model": "gemini-4-neon", "options": {"thought_level": "xhigh"}},
+        "Opus low": {"company": "Anthropic", "on": ["claudeAgent", "claudeBackup"], "model": "claude-opus-5-6", "options": {"effort": "low"}},
+        "Opus medium": {"company": "Anthropic", "on": ["claudeAgent", "claudeBackup"], "model": "claude-opus-5-6", "options": {"effort": "medium"}},
+        "Opus high": {"company": "Anthropic", "on": ["claudeAgent", "claudeBackup"], "model": "claude-opus-5-6", "options": {"effort": "high"}},
+        "Opus 5.5 high": {"company": "Anthropic", "on": ["antigravity"], "model": "claude-opus-5-5", "options": {"thought_level": "high"}},
+        "Astra low": {"company": "OpenAI", "on": ["codex"], "model": "gpt-6.3-astra", "options": {"reasoningEffort": "low"}},
+        "Astra medium": {"company": "OpenAI", "on": ["codex"], "model": "gpt-6.3-astra", "options": {"reasoningEffort": "medium"}},
+        "Astra high": {"company": "OpenAI", "on": ["codex"], "model": "gpt-6.3-astra", "options": {"reasoningEffort": "high"}},
+        "Astra xhigh": {"company": "OpenAI", "on": ["codex"], "model": "gpt-6.3-astra", "options": {"reasoningEffort": "xhigh"}},
+        "Sol high": {"company": "OpenAI", "on": ["codex"], "model": "gpt-6.2-sol", "options": {"reasoningEffort": "high"}}
+    },
+    "jobs": {
+        "build": [["Neon high"], ["Opus medium"], ["Astra medium"], ["Opus 5.5 high"]],
+        "fix": [["Neon high"], ["Opus medium"], ["Astra medium"], ["Opus 5.5 high"]],
+        "research": [["Opus high", "Astra high"], ["Neon xhigh"]],
+        "review": [["Opus high", "Astra xhigh"], ["Sol high"], ["Neon xhigh"]],
+        "look": [["Neon low"], ["Opus low"], ["Astra low"]],
+        "full tests": [["Neon high"], ["Opus medium"], ["Astra medium"]],
+        "audit": [["Neon xhigh"], ["Opus high"], ["Astra high"]]
+    }
+}

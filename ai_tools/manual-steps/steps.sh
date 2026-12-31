@@ -37,7 +37,7 @@ MD
 In T3 Code's **Settings**, sign in to Antigravity. T3 Code keeps this login apart from `agy`'s.
 MD
     manual_step macos codex-hooks --check codex_hooks_trusted "Codex's subagent and manager hooks trusted" <<'MD'
-**Codex hooks.** In Codex, run `/hooks` and trust the `PreToolUse` hook `~/.codex/hooks/subagent-hook.sh` and the `SessionStart` hook that runs the manager skill's `role-hook.py`. See [Settings](#settings-1).
+**Codex hooks.** In Codex, run `/hooks` and trust the `PreToolUse` hook `~/.codex/hooks/subagent-hook.sh` and the `SessionStart` and `UserPromptSubmit` hooks that run the manager skill's `role-hook.py`. See [Settings](#settings-1).
 MD
     manual_step macos notifications <<'MD'
 **Notifications.** In **System Settings → Notifications**, allow notifications with the **Persistent** style for:
@@ -85,7 +85,7 @@ MD
 **Codex.** Turn on device code login in ChatGPT's **Settings → Security**, then `codex login --device-auth`.
 MD
     manual_step ubuntu codex-hooks --check codex_hooks_trusted "Codex's subagent and manager hooks trusted" <<'MD'
-**Codex hooks.** In Codex, run `/hooks` and trust the `PreToolUse` hook `~/.codex/hooks/subagent-hook.sh` and the `SessionStart` hook that runs the manager skill's `role-hook.py`. See [Settings](#settings-1).
+**Codex hooks.** In Codex, run `/hooks` and trust the `PreToolUse` hook `~/.codex/hooks/subagent-hook.sh` and the `SessionStart` and `UserPromptSubmit` hooks that run the manager skill's `role-hook.py`. See [Settings](#settings-1).
 MD
     manual_step ubuntu antigravity-login --elsewhere --check antigravity_signed_in "Signed in to Antigravity" <<'MD'
 **Antigravity.** Over SSH, run `agy login`, open the link on the laptop, and paste the code it shows.

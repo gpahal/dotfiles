@@ -43,6 +43,7 @@ get() {
 get packages/contracts/src/settings.ts
 get packages/contracts/src/project.ts
 get packages/contracts/src/providerInstance.ts
+get packages/contracts/src/agentTools.ts
 
 # shellcheck source=../ai_tools/t3-code/install.sh
 source "$REPO_DIR/ai_tools/t3-code/install.sh"
@@ -78,7 +79,8 @@ check() {
     fi
 }
 
-check "server settings" "$(t3_code_server_filter)" "$tmp/settings.ts" "$tmp/project.ts" "$tmp/providerInstance.ts"
+check "server settings" "$(t3_code_server_filter)" "$tmp/settings.ts" "$tmp/project.ts" "$tmp/providerInstance.ts" \
+    "$tmp/agentTools.ts"
 check "client settings" "$T3_CODE_CLIENT_FILTER" "$tmp/settings.ts"
 
 finish_checks

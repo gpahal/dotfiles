@@ -153,15 +153,21 @@ T3_CODE_REPLACE_MODEL=false
 T3_CODE_EFFORT="high"
 T3_CODE_EFFORT_NAME="T3 Code's default effort (defaultModelSelection.options effort)"
 T3_CODE_REPLACE_EFFORT=false
-T3_CODE_SERVER_SETTINGS_NAME="server settings (model, Claude Backup and Antigravity providers, threads, setup actions, cleanup, merge, writing style)"
+# Where the hq step's service serves the managers' tools
+T3_CODE_HQ_URL=http://127.0.0.1:3775/mcp
+T3_CODE_SERVER_SETTINGS_NAME="server settings (model, Claude Backup and Antigravity providers, hq's tools, threads, setup actions, cleanup, merge, writing style)"
 
 # Objects are set key by key so keys a newer T3 Code adds survive. T3 Code drops values equal to a
 # key's default, so setting one never settles. Setup actions
 # get async=false per list, as T3 has no global default. Claude Backup runs Claude Code on the backup
 # account's home; T3 Code's own Claude provider, claudeAgent, is the main account's and already
 # named Claude. claude-use points new threads at either, so the default model keeps either one.
-# T3 Code leaves its Antigravity provider off until turned on; one you turned off stays off.
+# T3 Code leaves its Antigravity provider off until turned on; one you turned off stays off, and so
+# do hq's tools.
 t3_code_server_filter() {
+    # hq runs only on the desktop
+    local hq=false
+    ! is_ubuntu || hq=true
     # shellcheck disable=SC2016 # jq variables, not shell ones
     printf '%s\n' '
     def set_option($id; $value):
@@ -199,6 +205,8 @@ t3_code_server_filter() {
     | .providerInstances["claudeBackup"].config.homePath = "~/.claude-backup"
     | .providerInstances["antigravity"].driver = "antigravity"
     | .providerInstances["antigravity"] |= if has("enabled") then . else .enabled = true end
+    | if '"$hq"' then .mcpServers["hq"].transport.type = "http"
+        | .mcpServers["hq"].transport.url = "'"$T3_CODE_HQ_URL"'" else . end
     | .defaultRuntimeMode = "auto"
     | .defaultThreadEnvMode = "worktree"
     | .addProjectBaseDirectory = "~/Dev"

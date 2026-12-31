@@ -1,1 +1,1 @@
-After a compaction, when your history starts from a summary or checkpoint, run `python3 ~/.agents/skills/manager/scripts/role-hook.py --check` from the project, outside the terminal sandbox, which hides it, before any other tool call, once per compaction. Follow what it prints.
+In a thread you were made the manager of, with `/manager` and `hq`'s tools, when a message comes without a part that begins with `[hq`, call `hq`'s `hand_over` tool before anything else, with `full` after a compaction, when your history starts from a summary or checkpoint.

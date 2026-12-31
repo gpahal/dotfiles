@@ -94,24 +94,25 @@ To authorize a squash merge once the gates pass, use this instead.
 
 ## Utilities
 
-### Manage the project from here
+### A manager for one area
 
-Type the first line in the current conversation. Use `$manager` in Codex. Send each subsequent line as a separate message while work continues.
+In a T3 Code thread on the desktop, type the first line. Use `$manager` in Codex. Send the others whenever you like, while work goes on.
 
 ```text
-/manager
-Plan an inbox filter for reviews I owe. Show the empty state.
-Meanwhile, try to get the tests under 30 seconds. Runner only, five attempts.
-Exclude drafts from the filter.
+/manager camera
+Fix the flicker at start, and find out if we can read two cameras at once.
+From now on, never touch the old camera.
+Do the two cameras first.
+What's running, and when is it done?
 ```
 
-The manager routes the correction to the inbox worker. It brings decisions back to you as they arise. It runs up to 10 independent jobs at once while memory and disk allow, queues the rest, and tells you when it hits a usage limit. Each worker can run up to three subagents of its own, with up to 25 agents in total. Memory, disk and host limits can lower both counts. Set your own limit in any message. Where user and host isolation rules allow, read-only jobs (such as chat-only research, inspections and read-only reviews) run in your checkout, where they see uncommitted work, while jobs that edit, build or test get their own worktree. Finished workers and clean checkouts can be reused when user rules and the host allow it. You can switch clients by releasing the role here, then invoking the skill there. The log follows linked worktrees. Worker sessions and permission prompts stay with their original host.
+It writes down each request, asks its questions in the chat, and starts agents. A panel beside the chat shows what each one does and how long it still takes. You get one message for each finished request, with what changed and how it was checked. `/catch-up` tells you what you missed.
 
 ```text
 /manager off
 ```
 
-Until then the manager keeps its role through long threads, and a hook reminds it after context compaction. If it starts doing the work itself, invoke the skill again. Switching off releases the role and leaves jobs running. The next `/manager` picks up their results. You need a host that supports background workers, worktree isolation and completion alerts. Closed clients may miss alerts.
+If work is open, it asks whether to finish or cancel it. `/manager camera` in any thread brings the manager back with its rules and notes. [hq](../README.md#hq) has the details.
 
 ### Individual tools
 

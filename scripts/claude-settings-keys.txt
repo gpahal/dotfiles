@@ -16,6 +16,7 @@ hooks.PostModelSwitch
 hooks.PreToolUse
 hooks.SessionEnd
 hooks.SessionStart
+hooks.UserPromptSubmit
 hooks.WorktreeCreate
 hooks.WorktreeRemove
 inputNeededNotifEnabled

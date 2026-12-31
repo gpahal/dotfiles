@@ -66,6 +66,7 @@ Set up the laptop first: Ubuntu's **SSH key** manual step runs on the laptop.
 | `codex` | Installs the [Codex](./ai_tools/README.md#codex) CLI, and sets its config and instructions |
 | `antigravity` | Installs the [Antigravity](./ai_tools/README.md#antigravity) CLI, and on macOS its app, and sets the CLI's settings and instructions. On Ubuntu, lets its sandbox start |
 | `t3-code` | Installs [T3 Code](./ai_tools/README.md#t3-code) and sets its settings. On Ubuntu, runs its server as a service that keeps its memory |
+| `hq` | Runs [hq](./ai_tools/README.md#hq), which runs the agents of your managers, signs it in to T3 Code, and gives the tailnet its panel. Ubuntu only |
 | `skills` | Installs the repo's [skills](./ai_tools/README.md#skills) for Codex, Claude Code, and Antigravity. [Try the four workflows](./ai_tools/skills/EXAMPLES.md) |
 | `manual-steps` | Prints this OS's [manual steps](#manual-steps) that aren't done yet, the AI tools' last |
 
@@ -412,7 +413,7 @@ osascript -e 'do shell script "rm /etc/pam.d/sudo_local" with administrator priv
     - Run `codex login`.
     - Run `agy login`. The Antigravity app shares its login.
     - In T3 Code's **Settings**, sign in to Antigravity. T3 Code keeps this login apart from `agy`'s.
-35. **Codex hooks.** In Codex, run `/hooks` and trust the `PreToolUse` hook `~/.codex/hooks/subagent-hook.sh` and the `SessionStart` hook that runs the manager skill's `role-hook.py`. See [Settings](./ai_tools/README.md#settings-1).
+35. **Codex hooks.** In Codex, run `/hooks` and trust the `PreToolUse` hook `~/.codex/hooks/subagent-hook.sh` and the `SessionStart` and `UserPromptSubmit` hooks that run the manager skill's `role-hook.py`. See [Settings](./ai_tools/README.md#settings-1).
 36. **Notifications.** In **System Settings → Notifications**, allow notifications with the **Persistent** style for:
     - Claude and T3 Code. `manual-steps` opens the ones it can tell aren't set.
     - Any terminal other than Ghostty.
@@ -470,7 +471,7 @@ Once:
 22. **Sudo work.** If setup ran without a terminal, run `bash setup.sh claude-desktop codex antigravity t3-code` from one.
 23. **Claude Code.** `claude-main auth login`, then `claude-backup auth login`, signing in with the backup account.
 24. **Codex.** Turn on device code login in ChatGPT's **Settings → Security**, then `codex login --device-auth`.
-25. **Codex hooks.** In Codex, run `/hooks` and trust the `PreToolUse` hook `~/.codex/hooks/subagent-hook.sh` and the `SessionStart` hook that runs the manager skill's `role-hook.py`. See [Settings](./ai_tools/README.md#settings-1).
+25. **Codex hooks.** In Codex, run `/hooks` and trust the `PreToolUse` hook `~/.codex/hooks/subagent-hook.sh` and the `SessionStart` and `UserPromptSubmit` hooks that run the manager skill's `role-hook.py`. See [Settings](./ai_tools/README.md#settings-1).
 26. **Antigravity.** Over SSH, run `agy login`, open the link on the laptop, and paste the code it shows.
 27. **Claude in Chrome.** At the desktop, see [Browser (Claude in Chrome)](./ai_tools/README.md#browser-claude-in-chrome).
 28. **T3 Code.** Connect to the [service](./ai_tools/README.md#t3-code-on-ubuntu):

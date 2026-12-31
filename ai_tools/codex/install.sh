@@ -3,7 +3,7 @@ set -euo pipefail
 
 # Install the Codex CLI, and set Codex's config, instructions, and hooks.
 # The config includes the ChatGPT app's [desktop] settings. The subagent hook starts an Astra lead's
-# subagents on Sol, and the manager hook reminds a conversation running the manager skill of its role
+# subagents on Sol, and the manager hook gives a manager's thread hq's hand-over with each message and
 # after compaction. Each runs once you trust it in Codex's /hooks, a manual step: Codex keys that
 # trust to the hook's entry in hooks.json, so the step adds the entry once and never edits it.
 # Installs a cask, and on Ubuntu installs apt packages and loads AppArmor's bwrap profile, whatever
@@ -296,13 +296,13 @@ hook_files() {
     "$1" "$DOTFILES_DIR/ai_tools/codex/subagent-hook.sh" "$CODEX_SUBAGENT_HOOK"
 }
 
-# The jq filter adding the manager hook to hooks.json unless some SessionStart group runs it
+# The jq filter adding the manager hook to each of its events in hooks.json unless some group there runs it
 codex_manager_hook_filter() {
     # shellcheck disable=SC2016 # jq variables, not shell ones
-    printf '%s\n' '(.hooks.SessionStart // []) as $groups
+    printf '%s\n' 'reduce ("SessionStart", "UserPromptSubmit") as $event (.; (.hooks[$event] // []) as $groups
         | if any($groups[]?.hooks[]?; .command == "'"$MANAGER_HOOK_COMMAND"'") then .
-          else .hooks.SessionStart = $groups + [{
-              "hooks": [{"type": "command", "command": "'"$MANAGER_HOOK_COMMAND"'", "timeout": 10}]}] end'
+          else .hooks[$event] = $groups + [{
+              "hooks": [{"type": "command", "command": "'"$MANAGER_HOOK_COMMAND"'", "timeout": 10}]}] end)'
 }
 
 register_codex_manager_hook() {

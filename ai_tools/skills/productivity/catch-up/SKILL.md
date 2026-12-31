@@ -3,7 +3,7 @@ name: catch-up
 description: Summarize progress since my last message and pending decisions.
 ---
 
-Summarize since the user's previous message. Change nothing. Check counts, PRs, checks and worker reports against available evidence without launching jobs. Mark unknowns.
+Summarize since the user's previous message. Change nothing. Check counts, PRs, checks and worker reports against available evidence without launching jobs. Mark unknowns. In a manager's thread, `hq`'s `catch_up` tool has what happened since then.
 
 1. Lead with what needs the user or say nothing does.
 2. Under 100 words, give one line per request with its result and status. Include work you can finish yourself. Omit operational detail unless needed to act.

@@ -13,7 +13,7 @@
 - Fake only outside services, hardware, time, and chance, never the repo's own code. Take expected values from the requirement, not from the code's output.
 - Never weaken, skip, or delete a test or check to make it pass. Delete a redundant or obsolete test only when you can say what still covers it, and name it in your report.
 - Run only checks relevant to the change: lint or typecheck the affected files, and run the tests covering the changed behavior and its callers. After a fix, rerun only the failing and affected ones. Don't run a full test suite unless I ask or a skill's deploy step says so. If targeted tests can't cover a risk, report it. In parallel work, one agent runs shared checks once on the combined changes.
-- Each test should pass when run alone, and one command should run just what a change affects. Keep the commands for one test, the affected tests, and every check in the repo's `AGENTS.md`. If the setup can't do that, don't fall back to the full suite: say what you couldn't check, and suggest the clean-tests skill.
+- Each test should pass when run alone, and one command should run just what a change affects. Keep the commands for one test, the affected tests, and every check in the repo's `AGENTS.md`. If the setup can't do that, don't fall back to the full suite: say what you couldn't check, and suggest the cleanup-tests skill.
 - Run a heavy command, such as a build, simulation, benchmark, or full suite, as `heavy -- <cmd>`, with at most `HEAVY_CPUS` parallel workers in total. `Killed` or exit code 137 means a command hit a memory cap: rerun it as `heavy --mem <size> -- <cmd>` or shrink it.
 
 ## Approval and Git
@@ -31,4 +31,4 @@
 - Pass `runtimeMode: "auto"` to every T3 Code `delegate_task` unless I ask for another mode. If T3 Code refuses it, report that and start no child in a narrower mode.
 - When lockfiles don't settle the tool, use pnpm for JS and TS, uv for Python, mise for Node and Go, rustup for Rust, `mise use -g npm:<package>` for global npm CLIs, and Homebrew for other CLIs.
 - Use the write-docs skill to write or change docs, `AGENTS.md`, and skills, and the unslop skill for prose.
-- Use the clean-docs, clean-tests, and clean-code skills only when I ask for a cleanup, never as part of other work.
+- Use the cleanup-docs, cleanup-tests, and cleanup-code skills only when I ask for a cleanup, never as part of other work.

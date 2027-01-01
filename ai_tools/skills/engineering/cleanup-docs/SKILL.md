@@ -1,12 +1,12 @@
 ---
-name: clean-docs
+name: cleanup-docs
 description: Cleans up a repo's existing docs, agent files, skills and code comments, by finding what is wrong, repeated, misplaced or useless. Shows a plan first. Only for a requested cleanup, not for writing or editing a doc.
 argument-hint: "[repo or part of it]"
 ---
 
 # Clean up docs
 
-The aim is docs that are true, short and easy to find. Follow [how a cleanup runs](../clean-code/cleanup.md).
+The aim is docs that are true, short and easy to find. Follow [how a cleanup runs](../cleanup-code/cleanup.md).
 
 **Measure:** files and words, claims checked and wrong, broken links and commands, and how much an agent must read before it can start.
 

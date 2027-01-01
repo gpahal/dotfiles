@@ -1,3 +1,3 @@
 interface:
-  display_name: "Clean Code"
+  display_name: "Cleanup Code"
   short_description: "Improve code structure without changing what it does"

@@ -44,9 +44,9 @@ You get a ranked list. Nothing changes unless you ask.
 Each looks first, shows you a plan with numbered items, and asks which to do. Then it makes the changes and delivers them. Add "plan only" to stop there.
 
 ```text
-/clean-tests
-/clean-code the billing package
-/clean-docs plan only
+/cleanup-tests
+/cleanup-code the billing package
+/cleanup-docs plan only
 Clean up this repo.
 ```
 

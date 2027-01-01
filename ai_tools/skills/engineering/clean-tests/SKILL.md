@@ -1,6 +1,6 @@
 ---
 name: clean-tests
-description: Makes a repo's tests lean, meaningful and quick to run in part. Removes redundant tests, covers what could really break, and sets up one command that runs only the affected tests. Shows a plan first.
+description: Makes a repo's tests lean, meaningful and quick to run in part. Removes redundant tests, covers what could really break, and sets up one command that runs only the affected tests. Shows a plan first. Only for a requested cleanup, not for writing or fixing tests as part of a change.
 argument-hint: "[repo or part of it]"
 ---
 

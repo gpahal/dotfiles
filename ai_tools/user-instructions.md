@@ -30,4 +30,5 @@
 - Leave a subagent's model and effort unset unless I name them; hooks set them.
 - Pass `runtimeMode: "auto"` to every T3 Code `delegate_task` unless I ask for another mode. If T3 Code refuses it, report that and start no child in a narrower mode.
 - When lockfiles don't settle the tool, use pnpm for JS and TS, uv for Python, mise for Node and Go, rustup for Rust, `mise use -g npm:<package>` for global npm CLIs, and Homebrew for other CLIs.
-- Use the clean-docs skill to write or change docs, `AGENTS.md`, and skills, and the unslop skill for prose.
+- Use the write-docs skill to write or change docs, `AGENTS.md`, and skills, and the unslop skill for prose.
+- Use the clean-docs, clean-tests, and clean-code skills only when I ask for a cleanup, never as part of other work.

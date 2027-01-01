@@ -1,0 +1,3 @@
+interface:
+  display_name: "Write Docs"
+  short_description: "Write or edit a README, guide, agent file or skill"

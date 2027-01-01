@@ -50,10 +50,13 @@ Each looks first, shows you a plan with numbered items, and asks which to do. Th
 Clean up this repo.
 ```
 
-clean-docs also writes.
+## Write docs
+
+You get the one document or section you asked for, without a plan.
 
 ```text
-/clean-docs write the README section for the new export command
+/write-docs write the README section for the new export command
+/write-docs add the staging setup to AGENTS.md
 ```
 
 ## Find out

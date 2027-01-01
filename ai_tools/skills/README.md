@@ -12,7 +12,8 @@ Say what you want in your own words. There are no flags: "deliver this and also 
 | Find out why something breaks | [diagnose](engineering/diagnose/SKILL.md) | The cause, with evidence. |
 | Reach a number, or stop a repeated mistake | [improve](engineering/improve/SKILL.md) | The goal, two misses in a row, or five tries. |
 | Get an answer with sources | [research](engineering/research/SKILL.md) | The answer. |
-| Clean up tests, code or docs | [clean-tests](engineering/clean-tests/SKILL.md), [clean-code](engineering/clean-code/SKILL.md), [clean-docs](engineering/clean-docs/SKILL.md) | A plan you pick from. What you pick ends delivered. |
+| Write or edit a doc, `AGENTS.md` or a skill | [write-docs](engineering/write-docs/SKILL.md) | The edited file. |
+| Clean up tests, code or docs | [cleanup-tests](engineering/cleanup-tests/SKILL.md), [cleanup-code](engineering/cleanup-code/SKILL.md), [cleanup-docs](engineering/cleanup-docs/SKILL.md) | A plan you pick from. What you pick ends delivered. |
 | Think a plan through | [grill](productivity/grill/SKILL.md) | The decisions. |
 | See what you missed | [catch-up](productivity/catch-up/SKILL.md) | What needs you. |
 | Make text easier to read | [unslop](productivity/unslop/SKILL.md) | The text. |
@@ -43,7 +44,7 @@ Skills save plans and reports in `.scratch/` at the repo root, which the global 
 ```
 .scratch/
   <feature>/SPEC.md             # plan, with DESIGN.md and tickets/ when needed
-  <clean-tests|clean-code|clean-docs>/PLAN.md
+  <cleanup-tests|cleanup-code|cleanup-docs>/PLAN.md
   research/<question>.md
   runs/improve-<name>.md        # each try, with its numbers
 ```
@@ -52,8 +53,8 @@ Skills save plans and reports in `.scratch/` at the repo root, which the global 
 
 Most skills are modified copies from these repos, used under the MIT License. Licenses are in [`THIRD_PARTY_LICENSES`](./THIRD_PARTY_LICENSES) and each copied skill's `LICENSE`.
 
-- [mattpocock/skills](https://github.com/mattpocock/skills) by [Matt Pocock](https://github.com/mattpocock): feature (upstream `implement`, `to-spec` and `to-tickets`), diagnose (upstream `diagnosing-bugs`), grill (upstream `grilling`), research, improve (upstream `retro`), clean-tests (upstream `tdd`), clean-code (ideas from upstream `improve-codebase-architecture`), and clean-docs (upstream `writing-for-agents`)
-- [cursor/plugins/pstack](https://github.com/cursor/plugins/tree/main/pstack) by [poteto](https://x.com/poteto): feature (upstream `architect`), improve (upstream `figure-it-out` and the `autonomous-run` and `hillclimb` playbooks), catch-up (upstream `ketchup`), code-review (upstream `interrogate`), research (upstream `why`), clean-docs (upstream `technical-writing`), and unslop
+- [mattpocock/skills](https://github.com/mattpocock/skills) by [Matt Pocock](https://github.com/mattpocock): feature (upstream `implement`, `to-spec` and `to-tickets`), diagnose (upstream `diagnosing-bugs`), grill (upstream `grilling`), research, improve (upstream `retro`), cleanup-tests (upstream `tdd`), cleanup-code (ideas from upstream `improve-codebase-architecture`), and write-docs (upstream `writing-for-agents`)
+- [cursor/plugins/pstack](https://github.com/cursor/plugins/tree/main/pstack) by [poteto](https://x.com/poteto): feature (upstream `architect`), improve (upstream `figure-it-out` and the `autonomous-run` and `hillclimb` playbooks), catch-up (upstream `ketchup`), code-review (upstream `interrogate`), research (upstream `why`), write-docs (upstream `technical-writing`), and unslop
 - [t3dotgg/tstack](https://github.com/t3dotgg/tstack) by [Theo Browne](https://github.com/t3dotgg): code-review (upstream `sol-loop`), and deliver (upstream `full-send`, `full-stop`, `file-pr` and `babysit-pr`)
 
 code-review adapts OpenAI Codex's review prompt, used under the Apache License 2.0 (in `THIRD_PARTY_LICENSES`).

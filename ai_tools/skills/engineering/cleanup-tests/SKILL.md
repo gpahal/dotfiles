@@ -1,12 +1,12 @@
 ---
-name: clean-tests
-description: Makes a repo's tests lean, meaningful and quick to run in part. Removes redundant tests, covers what could really break, and sets up one command that runs only the affected tests. Shows a plan first.
+name: cleanup-tests
+description: Makes a repo's tests lean, meaningful and quick to run in part. Removes redundant tests, covers what could really break, and sets up one command that runs only the affected tests. Shows a plan first. Only for a requested cleanup, not for writing or fixing tests as part of a change.
 argument-hint: "[repo or part of it]"
 ---
 
 # Clean up tests
 
-A test earns its place by failing when something that matters breaks, and only then. Follow [how a cleanup runs](../clean-code/cleanup.md).
+A test earns its place by failing when something that matters breaks, and only then. Follow [how a cleanup runs](../cleanup-code/cleanup.md).
 
 **Measure:** the number and lines of tests, the time for all of them and for a typical change, which ones fail now or only sometimes, and how much is faked.
 

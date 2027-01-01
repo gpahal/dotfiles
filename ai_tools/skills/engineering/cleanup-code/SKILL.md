@@ -1,6 +1,6 @@
 ---
-name: clean-code
-description: Improves a codebase's structure without changing what it does, with clearer owners, fewer layers, no dead code and parts that can be tested alone. Shows a plan first.
+name: cleanup-code
+description: Improves a codebase's structure without changing what it does, with clearer owners, fewer layers, no dead code and parts that can be tested alone. Shows a plan first. Only for a requested cleanup, not while building or fixing something.
 argument-hint: "[repo or part of it]"
 ---
 

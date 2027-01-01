@@ -44,16 +44,19 @@ You get a ranked list. Nothing changes unless you ask.
 Each looks first, shows you a plan with numbered items, and asks which to do. Then it makes the changes and delivers them. Add "plan only" to stop there.
 
 ```text
-/clean-tests
-/clean-code the billing package
-/clean-docs plan only
+/cleanup-tests
+/cleanup-code the billing package
+/cleanup-docs plan only
 Clean up this repo.
 ```
 
-clean-docs also writes.
+## Write docs
+
+You get the one document or section you asked for, without a plan.
 
 ```text
-/clean-docs write the README section for the new export command
+/write-docs write the README section for the new export command
+/write-docs add the staging setup to AGENTS.md
 ```
 
 ## Find out
